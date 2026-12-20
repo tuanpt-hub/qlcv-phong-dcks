@@ -56,8 +56,11 @@ export class ViewsService {
   }
 
   async getDashboard(actor: AuthenticatedUser) {
+    const now = new Date();
     const scoped = await this.getScopedTasks(actor);
     const active = scoped.filter((t) => t.status !== 'COMPLETED');
+    const completed = scoped.filter((t) => t.status === 'COMPLETED');
+
     const stateCounts: Record<TaskVisualState, number> = {
       ON_TRACK: 0,
       DUE_SOON: 0,
@@ -80,23 +83,236 @@ export class ViewsService {
       }
     }
 
+    const onTimeCompleted = completed.filter(
+      (t) => !t.completedAt || t.completedAt.getTime() <= t.dueDate.getTime(),
+    ).length;
+    const onTimeRatePct =
+      completed.length > 0 ? Math.round((onTimeCompleted / completed.length) * 100) : 100;
+
     const pendingMyApproval = scoped.filter((t) => {
       if (t.status === 'WAIT_TP') {
         return (
           actor.systemRole === 'TP' ||
+          actor.systemRole === 'ADMIN' ||
           (actor.systemRole === 'PP' &&
             Boolean(actor.activeDelegation?.permissions.approve))
         );
       }
       if (t.status === 'WAIT_TT') {
-        return Boolean(t.teamId && actor.ledTeamIds.includes(t.teamId) && actor.systemRole !== 'TP');
+        return Boolean(
+          t.teamId &&
+            actor.ledTeamIds.includes(t.teamId) &&
+            actor.systemRole !== 'TP',
+        );
       }
       return false;
     });
 
+    const blockerTasks = active.filter((t) => t.hasBlocker);
     const urgentTasks = active
-      .filter((t) => t.visualState === 'OVERDUE' || t.visualState === 'DUE_SOON' || t.hasBlocker)
+      .filter(
+        (t) =>
+          t.hasBlocker ||
+          t.visualState === 'OVERDUE' ||
+          t.visualState === 'DUE_SOON',
+      )
+      .sort((a, b) => Number(b.hasBlocker) - Number(a.hasBlocker) || a.daysRemaining - b.daysRemaining)
       .slice(0, 8);
+
+    // Compute current week Monday in VN timezone
+    const todayKey = toVietnamDateKey(now);
+    const [y, m, d] = todayKey.split('-').map(Number);
+    const vnTodayUtc = new Date(Date.UTC(y, m - 1, d));
+    const jsDow = vnTodayUtc.getUTCDay(); // 0=Sun..6=Sat
+    const mondayOffset = jsDow === 0 ? -6 : 1 - jsDow;
+    const mondayUtc = new Date(vnTodayUtc.getTime() + mondayOffset * 86_400_000);
+    const weekStartDate = mondayUtc.toISOString().slice(0, 10);
+
+    const sevenDaysAgo = new Date(vnTodayUtc.getTime() - 6 * 86_400_000);
+    const in180Days = new Date(now.getTime() + 180 * 86_400_000);
+
+    const canSeeFullDept =
+      actor.systemRole === 'TP' ||
+      actor.systemRole === 'PP' ||
+      actor.systemRole === 'LDS' ||
+      actor.systemRole === 'ADMIN';
+
+    const allowedTeamIds = [...new Set([...actor.ledTeamIds, ...actor.memberTeamIds])];
+
+    const [
+      expiringMines,
+      teams,
+      weekSchedules,
+      deptStaff,
+      recentLogs,
+      recentCreatedTasks,
+    ] = await Promise.all([
+      this.prisma.mine.findMany({
+        where: {
+          isDeleted: false,
+          expiryDate: { lte: in180Days },
+        },
+        orderBy: { expiryDate: 'asc' },
+        select: { id: true, name: true, companyName: true, expiryDate: true },
+        take: 100,
+      }),
+      this.prisma.team.findMany({
+        where: {
+          isArchived: false,
+          ...(canSeeFullDept ? {} : { id: { in: allowedTeamIds } }),
+        },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          progressPct: true,
+          _count: { select: { tasks: true } },
+        },
+      }),
+      this.prisma.schedule.findMany({
+        where: { weekStartDate: mondayUtc },
+        orderBy: [{ dayOfWeek: 'asc' }, { slot: 'asc' }],
+        include: {
+          user: { select: { id: true, fullName: true } },
+        },
+      }),
+      this.prisma.user.findMany({
+        where: {
+          isActive: true,
+          systemRole: { notIn: ['LDS'] },
+        },
+        orderBy: [{ systemRole: 'asc' }, { fullName: 'asc' }],
+        select: {
+          id: true,
+          fullName: true,
+          officialTitle: true,
+          avatarUrl: true,
+          systemRole: true,
+          teamMemberships: { select: { teamId: true } },
+          ledTeams: { where: { isArchived: false }, select: { id: true } },
+        },
+      }),
+      this.prisma.taskLog.findMany({
+        where: {
+          createdAt: { gte: sevenDaysAgo },
+          taskId: { in: scoped.map((t) => t.id) },
+        },
+        select: { logType: true, createdAt: true },
+      }),
+      this.prisma.task.findMany({
+        where: {
+          id: { in: scoped.map((t) => t.id) },
+          createdAt: { gte: sevenDaysAgo },
+        },
+        select: { createdAt: true, completedAt: true },
+      }),
+    ]);
+
+    // Expiring mines summary
+    const expiredMinesCount = expiringMines.filter(
+      (mn) => mn.expiryDate && mn.expiryDate.getTime() < now.getTime(),
+    ).length;
+    const expiringMinesSummary = {
+      count: expiringMines.length,
+      expiredCount: expiredMinesCount,
+      expiringSoonCount: expiringMines.length - expiredMinesCount,
+      topLabels: expiringMines.slice(0, 2).map((mn) => {
+        const diff = mn.expiryDate ? calendarDaysDiff(mn.expiryDate, now) : null;
+        const label = mn.name || mn.companyName || 'Hồ sơ mỏ';
+        if (diff !== null && diff < 0) return `${label} (hết hạn)`;
+        if (diff !== null) return `${label} (còn ${Math.max(1, Math.round(diff / 30))} tháng)`;
+        return label;
+      }),
+    };
+
+    // Weekly schedule preview grouped by dayOfWeek 0..6
+    const registeredUserIds = new Set(weekSchedules.map((s) => s.userId));
+    const scheduleDays = Array.from({ length: 7 }, (_, idx) => {
+      const dt = new Date(mondayUtc.getTime() + idx * 86_400_000);
+      const dayItems = weekSchedules
+        .filter((s) => s.dayOfWeek === idx && s.type !== 'KHONG_CO_LICH')
+        .slice(0, 4)
+        .map((s) => ({
+          id: s.id,
+          dayOfWeek: s.dayOfWeek,
+          slot: s.slot,
+          type: s.type,
+          content: s.content,
+          userName: s.user.fullName,
+        }));
+      return {
+        dayOfWeek: idx,
+        dateKey: dt.toISOString().slice(0, 10),
+        dayNumber: dt.getUTCDate(),
+        items: dayItems,
+      };
+    });
+
+    // Scoped staff workload (respects PRD visibility)
+    const visibleStaff = canSeeFullDept
+      ? deptStaff
+      : actor.ledTeamIds.length > 0
+        ? deptStaff.filter(
+            (u) =>
+              u.id === actor.id ||
+              u.teamMemberships.some((tm) => actor.ledTeamIds.includes(tm.teamId)) ||
+              u.ledTeams.some((lt) => actor.ledTeamIds.includes(lt.id)),
+          )
+        : deptStaff.filter((u) => u.id === actor.id);
+
+    const staffWorkload = visibleStaff.map((u) => {
+      const mine = active.filter((t) => t.ownerId === u.id);
+      return {
+        id: u.id,
+        fullName: u.fullName,
+        officialTitle: u.officialTitle,
+        avatarUrl: u.avatarUrl,
+        activeCount: mine.length,
+        overdueCount: mine.filter((t) => t.visualState === 'OVERDUE').length,
+        dueSoonCount: mine.filter((t) => t.visualState === 'DUE_SOON').length,
+        onTrackCount: mine.filter(
+          (t) => t.visualState !== 'OVERDUE' && t.visualState !== 'DUE_SOON',
+        ).length,
+      };
+    });
+
+    // 7-day stacked activity chart (T2..CN of current week)
+    const dayLabels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    const activity7Days = Array.from({ length: 7 }, (_, idx) => {
+      const dt = new Date(mondayUtc.getTime() + idx * 86_400_000);
+      const dk = dt.toISOString().slice(0, 10);
+      const updated = recentLogs.filter(
+        (l) =>
+          toVietnamDateKey(l.createdAt) === dk &&
+          (l.logType === 'PROGRESS' || l.logType === 'COMMENT' || l.logType === 'STATUS'),
+      ).length;
+      const assigned = recentCreatedTasks.filter(
+        (t) => toVietnamDateKey(t.createdAt) === dk,
+      ).length;
+      const completedOnDay = completed.filter(
+        (t) => t.completedAt && toVietnamDateKey(t.completedAt) === dk,
+      ).length;
+      return {
+        label: dayLabels[idx],
+        dateKey: dk,
+        completed: completedOnDay,
+        updated,
+        assigned,
+      };
+    });
+
+    // Quick Kanban buckets (exact 4 lanes matching prototype)
+    const kanban = {
+      inProgress: scoped
+        .filter((t) => t.status === 'IN_PROGRESS' || t.status === 'NOT_STARTED')
+        .slice(0, 6),
+      paused: scoped.filter((t) => t.status === 'PAUSED').slice(0, 6),
+      waitingApproval: scoped
+        .filter((t) => t.status === 'WAIT_TT' || t.status === 'WAIT_TP')
+        .slice(0, 6),
+      completed: completed.slice(0, 6),
+    };
 
     return {
       totalVisible: scoped.length,
@@ -106,6 +322,26 @@ export class ViewsService {
       pendingApprovalCount: pendingMyApproval.length,
       pendingApprovals: pendingMyApproval.slice(0, 6),
       urgentTasks,
+      onTimeRatePct,
+      blockerCount: blockerTasks.length,
+      expiringMinesSummary,
+      teamProgress: teams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        type: t.type,
+        progressPct: t.progressPct,
+        taskCount: t._count.tasks,
+      })),
+      weeklySchedule: {
+        weekStartDate,
+        todayKey,
+        registeredStaffCount: registeredUserIds.size,
+        totalStaffCount: deptStaff.length,
+        days: scheduleDays,
+      },
+      staffWorkload,
+      activity7Days,
+      kanban,
     };
   }
 
@@ -131,10 +367,25 @@ export class ViewsService {
       );
     }
 
-    // Per-member counts for collapsible Member Icon-Rail
+    // Per-member counts & 3-color breakdown (overdue / dueSoon / other) for Member Panel
     const memberCounts: Record<string, number> = {};
+    const memberBreakdown: Record<
+      string,
+      { overdue: number; dueSoon: number; other: number; total: number }
+    > = {};
     for (const t of scoped) {
       memberCounts[t.ownerId] = (memberCounts[t.ownerId] ?? 0) + 1;
+      if (!memberBreakdown[t.ownerId]) {
+        memberBreakdown[t.ownerId] = { overdue: 0, dueSoon: 0, other: 0, total: 0 };
+      }
+      memberBreakdown[t.ownerId].total++;
+      if (t.visualState === 'OVERDUE') {
+        memberBreakdown[t.ownerId].overdue++;
+      } else if (t.visualState === 'DUE_SOON') {
+        memberBreakdown[t.ownerId].dueSoon++;
+      } else if (t.status !== 'COMPLETED') {
+        memberBreakdown[t.ownerId].other++;
+      }
     }
 
     const memberFiltered = query.ownerId
@@ -166,6 +417,7 @@ export class ViewsService {
       items,
       stateCounts,
       memberCounts,
+      memberBreakdown,
       total: items.length,
     };
   }

@@ -21,19 +21,65 @@ import { useTheme } from '@/components/ThemeProvider';
 import { TaskModal } from '@/components/TaskModal';
 import { TaskDetailDrawer } from '@/components/TaskDetailDrawer';
 import { LoadingState } from '@/components/LoadingState';
+import { getInitials } from '@/components/AccountProfileModal';
 import {
+  IconAlert,
   IconDownload,
+  IconList,
   IconPlus,
   IconSearch,
-  IconSidebarToggle,
-  IconUsers,
 } from '@/components/Icons';
+
+interface MemberBreakdown {
+  overdue: number;
+  dueSoon: number;
+  other: number;
+  total: number;
+}
 
 interface TaskListResponse {
   items: TaskItem[];
   stateCounts: Record<'ALL' | TaskVisualState, number>;
   memberCounts: Record<string, number>;
+  memberBreakdown?: Record<string, MemberBreakdown>;
   total: number;
+}
+
+const AVATAR_PALETTE = [
+  '#2563EB', // blue
+  '#7C3AED', // violet
+  '#0D9488', // teal
+  '#059669', // emerald
+  '#D97706', // amber
+  '#E11D48', // rose
+  '#4F46E5', // indigo
+  '#0284C7', // sky
+];
+
+const TASK_TYPE_LABELS: Record<string, string> = {
+  CHI_DAO: 'Chỉ đạo',
+  TTHC: 'TTHC',
+  BAO_CAO: 'Báo cáo định kỳ',
+  KIEM_TRA: 'Thanh tra / KT',
+};
+
+const TASK_SOURCE_LABELS: Record<string, string> = {
+  EOFFICE: 'eOffice',
+  TP_ASSIGN: 'TP giao',
+  TT_ASSIGN: 'Tổ trưởng giao',
+  SELF: 'Tự thêm',
+};
+
+function getColorForId(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
+}
+
+function formatVnDate(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-');
+  if (!y || !m || !d) return dateKey;
+  return `${d}/${m}/${y}`;
 }
 
 function TasksContent() {
@@ -41,10 +87,12 @@ function TasksContent() {
   const { theme } = useTheme();
   const searchParams = useSearchParams();
   const initialState = (searchParams.get('visualState') as 'ALL' | TaskVisualState) ?? 'ALL';
+  const initialOwner = searchParams.get('ownerId') ?? '';
 
   const [visualState, setVisualState] = useState<'ALL' | TaskVisualState>(initialState);
-  const [ownerId, setOwnerId] = useState<string>('');
+  const [ownerId, setOwnerId] = useState<string>(initialOwner);
   const [teamId, setTeamId] = useState<string>('');
+  const [taskType, setTaskType] = useState<string>('');
   const [search, setSearch] = useState<string>('');
   const [memberRailCollapsed, setMemberRailCollapsed] = useState(false);
 
@@ -60,10 +108,11 @@ function TasksContent() {
     if (visualState !== 'ALL') qs.set('visualState', visualState);
     if (ownerId) qs.set('ownerId', ownerId);
     if (teamId) qs.set('teamId', teamId);
+    if (taskType) qs.set('type', taskType);
     if (search.trim()) qs.set('search', search.trim());
     const str = qs.toString();
     return str ? `?${str}` : '';
-  }, [visualState, ownerId, teamId, search]);
+  }, [visualState, ownerId, teamId, taskType, search]);
 
   const loadTasks = useCallback(async () => {
     setLoading(true);
@@ -98,226 +147,171 @@ function TasksContent() {
     user.ledTeamIds.length > 0 ||
     canDo(user, 'self_create_task').allowed;
 
-  const showMemberRail = user.systemRole !== 'CV' || user.ledTeamIds.length > 0;
-  const visibleStaff = staff.filter(
-    (s) => s.systemRole !== 'LDS' && (data?.memberCounts[s.id] ?? 0) > 0,
-  );
+  const isFullDeptScope =
+    user.systemRole === 'TP' ||
+    user.systemRole === 'PP' ||
+    user.systemRole === 'LDS' ||
+    user.systemRole === 'ADMIN';
+
+  const showMemberRail = isFullDeptScope || user.ledTeamIds.length > 0;
+
+  const visibleStaff = staff.filter((s) => {
+    if (s.systemRole === 'LDS') return false;
+    if (isFullDeptScope) return true;
+    return (
+      s.id === user.id ||
+      s.memberTeamIds.some((tid) => user.ledTeamIds.includes(tid)) ||
+      (data?.memberCounts[s.id] ?? 0) > 0
+    );
+  });
+
+  const headingTitle = isFullDeptScope
+    ? 'Danh sách nhiệm vụ toàn phòng'
+    : user.ledTeamIds.length > 0
+      ? 'Danh sách nhiệm vụ Tổ công tác'
+      : 'Danh sách nhiệm vụ của tôi';
+
+  const totalAllForRail = Object.values(data?.memberCounts ?? {}).reduce((a, b) => a + b, 0);
 
   return (
     <div className="space-y-4 w-full">
-      {/* Header + Actions */}
+      {/* Header Row matching prototype */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold">Danh sách nhiệm vụ</h1>
-          <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-            Lọc nhanh 1-click đủ 7 trạng thái · Xuất Excel giữ nguyên 7 màu + AutoFilter
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{headingTitle}</h1>
+          <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            Tô màu theo 7 trạng thái nghiệp vụ · Chọn nhanh tình trạng bằng 1 click
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => downloadExcelExport(buildQuery())}
-            className="px-3.5 py-2 rounded-xl border text-sm font-medium flex items-center gap-2 cursor-pointer"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-            }}
+            className="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 flex items-center gap-1.5 cursor-pointer transition-colors"
           >
-            <IconDownload size={16} /> Xuất Excel (.xlsx)
+            <IconDownload size={16} /> Xuất Excel
           </button>
+
           {canCreate && (
             <button
               type="button"
               onClick={() => setModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl text-sm font-semibold btn-accent flex items-center gap-2 cursor-pointer"
+              className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent flex items-center gap-1.5 cursor-pointer"
             >
-              <IconPlus size={16} />
-              {canDo(user, 'assign_any').allowed
-                ? 'Giao nhiệm vụ'
-                : user.ledTeamIds.length > 0
-                  ? 'Giao việc Tổ / Tự thêm'
-                  : 'Tự thêm việc'}
+              <IconPlus size={16} /> Tạo nhiệm vụ
             </button>
           )}
         </div>
       </div>
 
-      {/* 1-Click 7-State Filter Bar (Exact PRD Section 4.3.A Order) */}
-      <div className="surface-card rounded-2xl p-3.5 space-y-3">
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setVisualState('ALL')}
-            className="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border cursor-pointer transition-colors"
-            style={{
-              backgroundColor:
-                visualState === 'ALL' ? 'var(--accent)' : 'var(--bg-subtle)',
-              color:
-                visualState === 'ALL' ? 'var(--accent-fg)' : 'var(--text-secondary)',
-              borderColor:
-                visualState === 'ALL' ? 'var(--accent)' : 'var(--border-subtle)',
-            }}
-          >
-            Tất cả ({data?.stateCounts.ALL ?? 0})
-          </button>
-
-          {TASK_VISUAL_STATES.map((st) => {
-            const meta = VISUAL_STATE_META[st];
-            const active = visualState === st;
-            return (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setVisualState(st)}
-                className="px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold border cursor-pointer transition-all flex items-center gap-1.5"
-                style={{
-                  backgroundColor: active
-                    ? meta.hex
-                    : theme === 'dark'
-                      ? meta.darkBg
-                      : meta.lightBg,
-                  color: active
-                    ? '#FFFFFF'
-                    : theme === 'dark'
-                      ? meta.darkText
-                      : meta.lightText,
-                  borderColor: active
-                    ? meta.hex
-                    : theme === 'dark'
-                      ? meta.darkBorder
-                      : meta.lightBorder,
-                }}
-              >
-                <span
-                  className="w-2 h-2 rounded-full"
-                  style={{ backgroundColor: active ? '#FFFFFF' : meta.hex }}
-                />
-                <span>
-                  {meta.label} ({data?.stateCounts[st] ?? 0})
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Search & Team Filter */}
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <IconSearch
-              size={16}
-              className="absolute left-3 top-1/2 -translate-y-1/2 opacity-60"
-            />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm theo mã NV-xxxx, tên nhiệm vụ, số văn bản, doanh nghiệp, chủ trì..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border text-sm"
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            />
-          </div>
-          <select
-            value={teamId}
-            onChange={(e) => setTeamId(e.target.value)}
-            className="sm:w-72 px-3 py-2 rounded-xl border text-sm"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <option value="">Tất cả Tổ công tác</option>
-            {teams.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Main Split: Collapsible Member Icon-Rail + Proportional Task Table / Mobile Cards */}
-      <div className="flex flex-col lg:flex-row gap-4 items-start">
+      {/* Main 2-Column Layout: Left Member Panel + Right Unified Filter & Table Card */}
+      <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
+        {/* Left Collapsible Member Panel ("Xem theo Chuyên viên") */}
         {showMemberRail && (
           <aside
-            className={`surface-card rounded-2xl p-2.5 shrink-0 transition-all duration-200 w-full ${
-              memberRailCollapsed ? 'lg:w-[68px]' : 'lg:w-[235px]'
+            className={`w-full shrink-0 surface-card rounded-2xl p-3 transition-all duration-200 ${
+              memberRailCollapsed ? 'lg:w-[70px]' : 'lg:w-[258px]'
             }`}
           >
-            <div className="flex items-center justify-between px-1.5 pb-2 mb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="flex items-center justify-between gap-2 pb-2.5 mb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
               {!memberRailCollapsed && (
-                <span className="text-xs font-bold uppercase tracking-wide flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
-                  <IconUsers size={14} /> Chuyên viên
-                </span>
+                <span className="text-xs font-bold">Xem theo Chuyên viên</span>
               )}
               <button
                 type="button"
                 onClick={() => setMemberRailCollapsed((c) => !c)}
-                title={memberRailCollapsed ? 'Mở rộng cột Chuyên viên' : 'Thu gọn cột Chuyên viên'}
-                className="p-1.5 rounded-lg cursor-pointer mx-auto lg:mx-0"
-                style={{ color: 'var(--text-muted)' }}
+                title={memberRailCollapsed ? 'Mở rộng danh sách chuyên viên' : 'Thu gọn danh sách chuyên viên'}
+                className="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-lg border cursor-pointer hover:opacity-80 text-xs font-bold mx-auto lg:mx-0"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-muted)',
+                }}
               >
-                <IconSidebarToggle size={16} />
+                {memberRailCollapsed ? '»' : '«'}
               </button>
             </div>
 
-            <div className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0">
+            <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0 lg:max-h-[72vh] lg:overflow-y-auto">
+              {/* All tasks button */}
               <button
                 type="button"
                 onClick={() => setOwnerId('')}
-                title="Toàn bộ cán bộ"
-                className={`flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 ${
+                title="Tất cả nhiệm vụ"
+                className={`flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold cursor-pointer shrink-0 transition-colors ${
                   memberRailCollapsed ? 'lg:justify-center lg:px-0' : 'justify-between'
                 }`}
                 style={{
                   backgroundColor: !ownerId ? 'var(--accent-soft)' : 'transparent',
-                  color: !ownerId ? 'var(--accent)' : 'var(--text-secondary)',
+                  color: !ownerId ? 'var(--accent)' : 'var(--text-primary)',
                 }}
               >
-                <span className="truncate">{memberRailCollapsed ? 'All' : 'Tất cả cán bộ'}</span>
-                {!memberRailCollapsed && <span>{data?.stateCounts.ALL ?? 0}</span>}
+                <span className="flex items-center gap-2 min-w-0">
+                  <IconList size={15} className="shrink-0" />
+                  {!memberRailCollapsed && <span className="truncate">Tất cả nhiệm vụ</span>}
+                </span>
+                {!memberRailCollapsed && (
+                  <span
+                    className="px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 tabular-nums"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      color: !ownerId ? 'var(--accent)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {ownerId ? totalAllForRail : (data?.stateCounts.ALL ?? totalAllForRail)}
+                  </span>
+                )}
               </button>
 
               {visibleStaff.map((m) => {
                 const active = ownerId === m.id;
-                const initials = m.fullName
-                  .split(' ')
-                  .slice(-2)
-                  .map((w) => w[0])
-                  .join('')
-                  .toUpperCase();
+                const color = getColorForId(m.id);
+                const bd = data?.memberBreakdown?.[m.id] ?? {
+                  overdue: 0,
+                  dueSoon: 0,
+                  other: data?.memberCounts[m.id] ?? 0,
+                  total: data?.memberCounts[m.id] ?? 0,
+                };
                 return (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => setOwnerId(active ? '' : m.id)}
-                    title={`${m.fullName} (${data?.memberCounts[m.id] ?? 0} việc)`}
-                    className={`flex items-center gap-2 px-2 py-1.5 rounded-xl text-xs font-medium cursor-pointer shrink-0 ${
+                    title={`${m.fullName} — Quá hạn: ${bd.overdue} · Sắp hạn: ${bd.dueSoon} · Đang xử lý khác: ${bd.other}`}
+                    className={`flex items-center gap-2 px-2 py-1.5 rounded-xl text-xs font-medium cursor-pointer shrink-0 transition-colors ${
                       memberRailCollapsed ? 'lg:justify-center lg:px-0' : 'justify-between'
                     }`}
                     style={{
                       backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                      color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                      color: active ? 'var(--accent)' : 'var(--text-primary)',
                     }}
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold border"
-                        style={{
-                          backgroundColor: 'var(--bg-subtle)',
-                          borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                        }}
-                      >
-                        {initials}
-                      </span>
+                      {m.avatarUrl ? (
+                        <img
+                          src={m.avatarUrl}
+                          alt={m.fullName}
+                          className="w-7 h-7 rounded-full object-cover shrink-0"
+                        />
+                      ) : (
+                        <span
+                          className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[10px] font-bold text-white"
+                          style={{ backgroundColor: color }}
+                        >
+                          {getInitials(m.fullName)}
+                        </span>
+                      )}
                       {!memberRailCollapsed && (
-                        <span className="truncate">{m.fullName}</span>
+                        <span className="truncate font-medium">{m.fullName}</span>
                       )}
                     </div>
                     {!memberRailCollapsed && (
-                      <span className="text-xs font-bold shrink-0">
-                        {data?.memberCounts[m.id] ?? 0}
+                      <span className="text-[11px] font-bold shrink-0 tabular-nums tracking-tight">
+                        <span className="text-rose-600 dark:text-rose-400">{bd.overdue}</span>
+                        <span className="opacity-40 mx-0.5">·</span>
+                        <span className="text-amber-600 dark:text-amber-400">{bd.dueSoon}</span>
+                        <span className="opacity-40 mx-0.5">·</span>
+                        <span className="text-blue-600 dark:text-blue-400">{bd.other}</span>
                       </span>
                     )}
                   </button>
@@ -327,63 +321,242 @@ function TasksContent() {
           </aside>
         )}
 
-        {/* Task List: Proportional Table on PC (>= 1024px) & Full-Text Cards on Mobile/Tablet (< 1024px) */}
-        <div className="flex-1 min-w-0 w-full">
-          {/* Desktop Table */}
-          <div className="hidden lg:block surface-card rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-[13px]">
-                <thead>
-                  <tr
-                    className="border-b text-xs uppercase tracking-wider"
+        {/* Right Main Unified Card: Filters + 7-State 1-Click Pills + Tinted Table */}
+        <div className="flex-1 min-w-0 w-full surface-card rounded-2xl overflow-hidden">
+          {/* Top Filters & 7-State Quick-Click Pills */}
+          <div
+            className="p-4 space-y-3 border-b"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <div className="relative sm:col-span-5">
+                <IconSearch
+                  size={15}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 opacity-50"
+                />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Tìm nhanh theo mã NV hoặc tên..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border text-sm"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                />
+              </div>
+
+              <div className="sm:col-span-3">
+                <select
+                  value={taskType}
+                  onChange={(e) => setTaskType(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border text-sm"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <option value="">Loại việc: Tất cả</option>
+                  <option value="CHI_DAO">Loại: Chỉ đạo / Điều hành</option>
+                  <option value="TTHC">Loại: Hồ sơ TTHC</option>
+                  <option value="BAO_CAO">Loại: Báo cáo định kỳ</option>
+                  <option value="KIEM_TRA">Loại: Thanh tra / Kiểm tra</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-4">
+                <select
+                  value={teamId}
+                  onChange={(e) => setTeamId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border text-sm"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <option value="">Tổ: Tất cả</option>
+                  {teams.map((tm) => (
+                    <option key={tm.id} value={tm.id}>
+                      {tm.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* 1-Click 7-State Filter Pills (Matching prototype soft tinted pills with colored dot + count badge) */}
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                Tình trạng (chọn nhanh 1 click):
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVisualState('ALL')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-all"
+                  style={{
+                    backgroundColor:
+                      visualState === 'ALL'
+                        ? theme === 'dark'
+                          ? 'var(--accent)'
+                          : '#0F172A'
+                        : 'var(--bg-subtle)',
+                    color:
+                      visualState === 'ALL'
+                        ? theme === 'dark'
+                          ? 'var(--accent-fg)'
+                          : '#FFFFFF'
+                        : 'var(--text-secondary)',
+                    borderColor:
+                      visualState === 'ALL' ? 'transparent' : 'var(--border-subtle)',
+                  }}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full"
                     style={{
-                      backgroundColor: 'var(--bg-subtle)',
-                      borderColor: 'var(--border-subtle)',
-                      color: 'var(--text-muted)',
+                      backgroundColor:
+                        visualState === 'ALL'
+                          ? theme === 'dark'
+                            ? '#0B0E11'
+                            : '#FFFFFF'
+                          : '#64748B',
+                    }}
+                  />
+                  <span>Tất cả</span>
+                  <span
+                    className="px-1.5 py-0.5 rounded-full text-[11px] font-bold leading-none tabular-nums"
+                    style={{
+                      backgroundColor:
+                        visualState === 'ALL'
+                          ? 'rgba(255,255,255,0.2)'
+                          : 'var(--bg-surface)',
                     }}
                   >
-                    <th className="py-3 px-3 whitespace-nowrap w-[8%]">Mã NV</th>
-                    <th className="py-3 px-3 w-[38%]">Tên nhiệm vụ / Văn bản</th>
-                    <th className="py-3 px-3 w-[18%]">Tổ công tác</th>
-                    <th className="py-3 px-3 whitespace-nowrap w-[14%]">Chủ trì</th>
-                    <th className="py-3 px-3 whitespace-nowrap w-[9%]">Hạn</th>
-                    <th className="py-3 px-3 whitespace-nowrap w-[6%]">Tiến độ</th>
-                    <th className="py-3 px-3 whitespace-nowrap w-[7%]">Tình trạng</th>
+                    {data?.stateCounts.ALL ?? 0}
+                  </span>
+                </button>
+
+                {TASK_VISUAL_STATES.map((st) => {
+                  const meta = VISUAL_STATE_META[st];
+                  const active = visualState === st;
+                  const count = data?.stateCounts[st] ?? 0;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setVisualState(active ? 'ALL' : st)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-all"
+                      style={{
+                        backgroundColor: active
+                          ? meta.hex
+                          : theme === 'dark'
+                            ? meta.darkBg
+                            : meta.lightBg,
+                        color: active
+                          ? '#FFFFFF'
+                          : theme === 'dark'
+                            ? meta.darkText
+                            : meta.lightText,
+                        borderColor: active
+                          ? meta.hex
+                          : theme === 'dark'
+                            ? meta.darkBorder
+                            : meta.lightBorder,
+                      }}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: active ? '#FFFFFF' : meta.hex }}
+                      />
+                      <span>{meta.label}</span>
+                      <span
+                        className="px-1.5 py-0.5 rounded-full text-[11px] font-bold leading-none tabular-nums"
+                        style={{
+                          backgroundColor: active
+                            ? 'rgba(255,255,255,0.22)'
+                            : theme === 'dark'
+                              ? 'rgba(255,255,255,0.08)'
+                              : 'rgba(255,255,255,0.75)',
+                        }}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Desktop Tinted Table (>= lg) matching prototype columns */}
+          <div className="hidden lg:block overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[13px]">
+              <thead>
+                <tr
+                  className="border-b text-xs font-semibold"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <th className="py-3 px-4 whitespace-nowrap w-[105px]">Mã NV</th>
+                  <th className="py-3 px-4 min-w-[260px]">Nhiệm vụ</th>
+                  <th className="py-3 px-3 whitespace-nowrap w-[145px]">Loại / Nguồn</th>
+                  <th className="py-3 px-3 whitespace-nowrap w-[160px]">Chủ trì</th>
+                  <th className="py-3 px-3 w-[200px]">Tổ</th>
+                  <th className="py-3 px-4 whitespace-nowrap w-[135px] text-right">Hạn / Tiến độ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading && !data && (
+                  <tr>
+                    <td colSpan={6}>
+                      <LoadingState compact />
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {loading && !data && (
-                    <tr>
-                      <td colSpan={7}>
-                        <LoadingState compact />
-                      </td>
-                    </tr>
-                  )}
-                  {(!loading || data) && (data?.items ?? []).map((t) => {
+                )}
+                {(!loading || data) &&
+                  (data?.items ?? []).map((t) => {
                     const meta = VISUAL_STATE_META[t.visualState];
+                    const typeLabel = TASK_TYPE_LABELS[t.type] ?? t.type;
+                    const sourceLabel = TASK_SOURCE_LABELS[t.source] ?? t.source;
                     return (
                       <tr
                         key={t.id}
                         onClick={() => setSelectedTask(t)}
-                        className="border-b cursor-pointer transition-opacity hover:opacity-90"
+                        className="border-b cursor-pointer transition-opacity hover:opacity-90 align-top"
                         style={{
                           backgroundColor: theme === 'dark' ? meta.darkBg : meta.lightBg,
                           borderColor: 'var(--border-subtle)',
                         }}
                       >
-                        <td className="py-3 px-3 font-mono font-bold whitespace-nowrap">
+                        <td className="py-3.5 px-4 font-mono font-bold whitespace-nowrap text-blue-600 dark:text-blue-400">
                           {t.code}
                         </td>
-                        <td className="py-3 px-3">
+
+                        <td className="py-3.5 px-4">
                           <div
-                            className="font-semibold line-clamp-2"
+                            className="font-semibold leading-snug line-clamp-2"
                             title={t.title}
                           >
                             {t.title}
                           </div>
-                          {(t.docInNo || t.orgName) && (
+                          {t.hasBlocker && (
                             <div
-                              className="text-xs mt-0.5 truncate max-w-[440px]"
+                              className="text-xs mt-1 text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1"
+                              title={t.blockerNote ?? 'Đang báo vướng mắc'}
+                            >
+                              <IconAlert size={13} className="shrink-0" />
+                              <span className="truncate max-w-[360px]">
+                                Có vướng mắc{t.blockerNote ? `: ${t.blockerNote}` : ''}
+                              </span>
+                            </div>
+                          )}
+                          {!t.hasBlocker && (t.docInNo || t.orgName) && (
+                            <div
+                              className="text-xs mt-0.5 truncate max-w-[400px]"
                               style={{ color: 'var(--text-muted)' }}
                               title={[t.docInNo, t.orgName].filter(Boolean).join(' · ')}
                             >
@@ -391,106 +564,129 @@ function TasksContent() {
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-3">
-                          <span
-                            className="text-xs line-clamp-2"
-                            title={t.team?.name ?? 'Trực tiếp'}
-                          >
-                            {t.team?.name ?? 'Trực tiếp'}
-                          </span>
+
+                        <td className="py-3.5 px-3 whitespace-nowrap">
+                          <div className="font-medium text-xs">{typeLabel}</div>
+                          <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                            {sourceLabel}
+                          </div>
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap font-medium">
+
+                        <td className="py-3.5 px-3 whitespace-nowrap font-medium">
                           {t.owner.fullName}
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap font-medium">
-                          {toVietnamDateKey(t.dueDate)}
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap font-bold">
-                          {t.progressPct}%
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
+
+                        <td className="py-3.5 px-3">
                           <span
-                            className="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full border"
-                            style={{
-                              backgroundColor: 'var(--bg-surface)',
-                              color: theme === 'dark' ? meta.darkText : meta.lightText,
-                              borderColor: theme === 'dark' ? meta.darkBorder : meta.lightBorder,
-                            }}
+                            className="text-xs leading-snug line-clamp-2"
+                            title={t.team?.name ?? '—'}
                           >
-                            {meta.label}
+                            {t.team?.name ?? '—'}
                           </span>
+                        </td>
+
+                        <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                          <div className="text-xs font-semibold tabular-nums">
+                            {formatVnDate(toVietnamDateKey(t.dueDate))}
+                          </div>
+                          <div className="mt-1 flex items-center justify-end gap-1.5">
+                            <span className="text-[11px] font-bold tabular-nums opacity-80">
+                              {t.progressPct}%
+                            </span>
+                            <span
+                              className="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full border"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                color: theme === 'dark' ? meta.darkText : meta.lightText,
+                                borderColor: theme === 'dark' ? meta.darkBorder : meta.lightBorder,
+                              }}
+                            >
+                              {meta.label}
+                            </span>
+                          </div>
                         </td>
                       </tr>
                     );
                   })}
-                  {!loading && data && data.items.length === 0 && (
-                    <tr>
-                      <td
-                        colSpan={7}
-                        className="py-10 text-center text-sm"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        Không có nhiệm vụ nào khớp bộ lọc hiện tại.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+
+                {!loading && data && data.items.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="py-10 text-center text-sm"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Không có nhiệm vụ nào khớp bộ lọc hiện tại.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
 
-          {/* Mobile & Tablet Full-Text Card View (Zero truncation per PRD Section 5) */}
-          <div className="lg:hidden space-y-3">
-            {loading && !data && (
-              <div className="surface-card rounded-2xl">
-                <LoadingState compact />
-              </div>
-            )}
-            {(!loading || data) && (data?.items ?? []).map((t) => {
-              const meta = VISUAL_STATE_META[t.visualState];
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setSelectedTask(t)}
-                  className="w-full text-left surface-card rounded-2xl p-4 border-l-4 space-y-2 cursor-pointer"
-                  style={{ borderLeftColor: meta.hex }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-bold">{t.code}</span>
-                    <span
-                      className="text-xs font-semibold px-2.5 py-0.5 rounded-full border"
-                      style={{
-                        backgroundColor: theme === 'dark' ? meta.darkBg : meta.lightBg,
-                        color: theme === 'dark' ? meta.darkText : meta.lightText,
-                        borderColor: theme === 'dark' ? meta.darkBorder : meta.lightBorder,
-                      }}
-                    >
-                      {meta.label}
-                    </span>
-                  </div>
-                  <div className="text-[15px] font-semibold leading-snug whitespace-normal">
-                    {t.title}
-                  </div>
-                  <div
-                    className="text-xs sm:text-sm space-y-0.5"
-                    style={{ color: 'var(--text-secondary)' }}
+          {/* Mobile & Tablet Full-Text Card List (< lg) — Zero data hidden */}
+          <div className="lg:hidden p-3 space-y-2.5">
+            {loading && !data && <LoadingState compact />}
+            {(!loading || data) &&
+              (data?.items ?? []).map((t) => {
+                const meta = VISUAL_STATE_META[t.visualState];
+                const typeLabel = TASK_TYPE_LABELS[t.type] ?? t.type;
+                const sourceLabel = TASK_SOURCE_LABELS[t.source] ?? t.source;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setSelectedTask(t)}
+                    className="w-full text-left rounded-2xl p-4 border border-l-4 space-y-2 cursor-pointer"
+                    style={{
+                      backgroundColor: theme === 'dark' ? meta.darkBg : meta.lightBg,
+                      borderColor: 'var(--border-subtle)',
+                      borderLeftColor: meta.hex,
+                    }}
                   >
-                    <div>Tổ: {t.team?.name ?? 'Nhiệm vụ trực tiếp'}</div>
-                    <div>
-                      Chủ trì: <strong>{t.owner.fullName}</strong> · Hạn:{' '}
-                      <strong>{toVietnamDateKey(t.dueDate)}</strong> · Tiến độ:{' '}
-                      <strong>{t.progressPct}%</strong>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">
+                        {t.code}
+                      </span>
+                      <span
+                        className="text-xs font-semibold px-2.5 py-0.5 rounded-full border"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          color: theme === 'dark' ? meta.darkText : meta.lightText,
+                          borderColor: theme === 'dark' ? meta.darkBorder : meta.lightBorder,
+                        }}
+                      >
+                        {meta.label}
+                      </span>
                     </div>
-                  </div>
-                </button>
-              );
-            })}
+
+                    <div className="text-[15px] font-semibold leading-snug break-words">
+                      {t.title}
+                    </div>
+
+                    {t.hasBlocker && (
+                      <div className="text-xs text-rose-600 dark:text-rose-400 font-semibold flex items-start gap-1">
+                        <IconAlert size={14} className="shrink-0 mt-0.5" />
+                        <span>Có vướng mắc{t.blockerNote ? `: ${t.blockerNote}` : ''}</span>
+                      </div>
+                    )}
+
+                    <div className="text-xs space-y-1" style={{ color: 'var(--text-secondary)' }}>
+                      <div>
+                        <strong>{typeLabel}</strong> · {sourceLabel} · Tổ: {t.team?.name ?? 'Trực tiếp'}
+                      </div>
+                      <div>
+                        Chủ trì: <strong>{t.owner.fullName}</strong> · Hạn:{' '}
+                        <strong>{formatVnDate(toVietnamDateKey(t.dueDate))}</strong> · Tiến độ:{' '}
+                        <strong>{t.progressPct}%</strong>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
             {!loading && data && data.items.length === 0 && (
-              <div
-                className="surface-card rounded-2xl p-8 text-center text-sm"
-                style={{ color: 'var(--text-muted)' }}
-              >
+              <div className="py-8 text-center text-sm" style={{ color: 'var(--text-muted)' }}>
                 Không có nhiệm vụ nào khớp bộ lọc hiện tại.
               </div>
             )}

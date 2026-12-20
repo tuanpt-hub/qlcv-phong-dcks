@@ -49,6 +49,7 @@ export interface StaffMember {
   username: string;
   fullName: string;
   email: string;
+  avatarUrl?: string | null;
   systemRole: SystemRole;
   officialTitle: string;
   areaSummary: string | null;
