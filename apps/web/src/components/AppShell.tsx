@@ -18,6 +18,7 @@ import {
   IconList,
   IconLogout,
   IconMapPin,
+  IconMenu,
   IconMoon,
   IconShield,
   IconSidebarToggle,
@@ -26,6 +27,7 @@ import {
   IconUserCheck,
   IconUserCog,
   IconUsers,
+  IconX,
 } from './Icons';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -38,12 +40,22 @@ const ROLE_LABELS: Record<string, string> = {
   ADMIN: 'Quản trị hệ thống',
 };
 
+interface NavItem {
+  href: string;
+  label: string;
+  mobileLabel: string;
+  icon: React.ComponentType<{ size?: number; className?: string }>;
+  group: 'core' | 'specialty' | 'admin';
+  badge?: number;
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
   const { theme, setTheme, toggleTheme } = useTheme();
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
   // PRD Section 5: Tablet (768-1199px) defaults to Icon-Rail to maximize horizontal data space
@@ -55,6 +67,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
     checkViewport();
   }, []);
+
+  // Close mobile drawer automatically on route change
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  // Close mobile drawer on Escape key & lock background scroll when open
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = '';
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileMenuOpen]);
 
   useEffect(() => {
     if (!loading && !user) {
@@ -85,33 +116,61 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     user.systemRole === 'LDS' ||
     user.systemRole === 'ADMIN';
 
-  const navItems = [
-    { href: '/', label: 'Bảng điều hành', icon: IconDashboard },
-    { href: '/tasks', label: 'Danh sách nhiệm vụ', icon: IconList },
+  const navItems: NavItem[] = [
+    { href: '/', label: 'Bảng điều hành', mobileLabel: 'Tổng quan', icon: IconDashboard, group: 'core' },
+    { href: '/tasks', label: 'Danh sách nhiệm vụ', mobileLabel: 'Nhiệm vụ', icon: IconList, group: 'core' },
     ...(user.systemRole !== 'LDS'
       ? [
-          { href: '/my-tasks', label: 'Việc của tôi', icon: IconUserCheck },
-          { href: '/quick-update', label: 'Cập nhật nhanh 16h30', icon: IconClockZap },
+          { href: '/my-tasks', label: 'Việc của tôi', mobileLabel: 'Việc tôi', icon: IconUserCheck, group: 'core' as const },
+          { href: '/quick-update', label: 'Cập nhật nhanh 16h30', mobileLabel: 'Cập nhật', icon: IconClockZap, group: 'core' as const },
         ]
       : []),
-    { href: '/tthc', label: 'Hồ sơ TTHC', icon: IconLayers },
-    { href: '/teams', label: 'Tổ công tác', icon: IconUsers },
+    { href: '/tthc', label: 'Hồ sơ TTHC', mobileLabel: 'Hồ sơ TTHC', icon: IconLayers, group: 'specialty' },
+    { href: '/teams', label: 'Tổ công tác', mobileLabel: 'Tổ công tác', icon: IconUsers, group: 'specialty' },
     ...(canImportEoffice
-      ? [{ href: '/eoffice-import', label: 'Nhập từ eOffice', icon: IconUpload }]
+      ? [{ href: '/eoffice-import', label: 'Nhập từ eOffice', mobileLabel: 'eOffice', icon: IconUpload, group: 'specialty' as const }]
       : []),
-    { href: '/schedules', label: 'Lịch công tác tuần', icon: IconCalendar },
-    { href: '/mines', label: 'CSDL Mỏ khoáng sản', icon: IconMapPin },
-    { href: '/reports', label: 'Báo cáo & Đánh giá', icon: IconBarChart },
+    { href: '/schedules', label: 'Lịch công tác tuần', mobileLabel: 'Lịch tuần', icon: IconCalendar, group: 'specialty' },
+    { href: '/mines', label: 'CSDL Mỏ khoáng sản', mobileLabel: 'CSDL Mỏ', icon: IconMapPin, group: 'specialty' },
+    { href: '/reports', label: 'Báo cáo & Đánh giá', mobileLabel: 'Báo cáo', icon: IconBarChart, group: 'specialty' },
     ...(canSeeDelegations
-      ? [{ href: '/delegations', label: 'Ủy quyền điều hành', icon: IconKey }]
+      ? [{ href: '/delegations', label: 'Ủy quyền điều hành', mobileLabel: 'Ủy quyền', icon: IconKey, group: 'admin' as const }]
       : []),
-    { href: '/notifications', label: 'Thông báo & Nhắc việc', icon: IconBell },
+    {
+      href: '/notifications',
+      label: 'Thông báo & Nhắc việc',
+      mobileLabel: 'Thông báo',
+      icon: IconBell,
+      group: 'admin',
+      badge: unreadCount,
+    },
     ...(canAudit
       ? [
-          { href: '/admin/users', label: 'Quản trị người dùng', icon: IconUserCog },
-          { href: '/audit', label: 'Nhật ký hệ thống', icon: IconShield },
+          { href: '/admin/users', label: 'Quản trị người dùng', mobileLabel: 'Người dùng', icon: IconUserCog, group: 'admin' as const },
+          { href: '/audit', label: 'Nhật ký hệ thống', mobileLabel: 'Nhật ký', icon: IconShield, group: 'admin' as const },
         ]
       : []),
+  ];
+
+  const isRouteActive = (href: string) =>
+    href === '/' ? pathname === '/' : pathname.startsWith(href);
+
+  // 4 core quick-access tabs for mobile bottom bar + 5th "Menu" button opening the full drawer
+  const primaryMobileHrefs =
+    user.systemRole === 'LDS'
+      ? ['/', '/tasks', '/tthc', '/mines']
+      : ['/', '/tasks', '/quick-update', '/mines'];
+
+  const bottomQuickTabs = primaryMobileHrefs
+    .map((h) => navItems.find((i) => i.href === h))
+    .filter((x): x is NavItem => Boolean(x));
+
+  const isCurrentRouteInMoreMenu = !bottomQuickTabs.some((t) => isRouteActive(t.href));
+
+  const drawerGroups: Array<{ key: NavItem['group']; title: string }> = [
+    { key: 'core', title: 'Điều hành & Nhiệm vụ' },
+    { key: 'specialty', title: 'Chuyên môn & CSDL' },
+    { key: 'admin', title: 'Quản trị & Tiện ích' },
   ];
 
   return (
@@ -166,10 +225,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
-            const active =
-              item.href === '/'
-                ? pathname === '/'
-                : pathname.startsWith(item.href);
+            const active = isRouteActive(item.href);
             const Icon = item.icon;
             return (
               <Link
@@ -283,8 +339,184 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      {/* Main Content Area — 100% fluid width on PC */}
-      <div className="flex-1 min-w-0 flex flex-col pb-16 md:pb-0">
+      {/* Mobile Full Slide-Over Navigation Drawer (< 768px) */}
+      {mobileMenuOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu điều hướng hệ thống"
+        >
+          {/* Backdrop */}
+          <div
+            className="fixed inset-0 bg-black/55 backdrop-blur-[1px]"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+
+          {/* Drawer Panel */}
+          <aside
+            className="relative z-10 w-[84vw] max-w-[320px] h-full flex flex-col border-r shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-sidebar)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            {/* Drawer Header */}
+            <div
+              className="px-4 py-3.5 border-b flex items-center justify-between gap-2 shrink-0"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="w-9 h-9 rounded-xl shrink-0 flex items-center justify-center font-bold text-xs"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  ĐC
+                </div>
+                <div className="min-w-0">
+                  <div className="font-bold text-sm leading-tight">QLCV Phòng ĐCKS</div>
+                  <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Sở Công Thương Thanh Hóa
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Đóng menu"
+                className="p-2 rounded-xl border cursor-pointer"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <IconX size={18} />
+              </button>
+            </div>
+
+            {/* User Profile Card inside Drawer */}
+            <div
+              className="mx-3 mt-3 p-3 rounded-xl border shrink-0"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="text-sm font-bold leading-snug">{user.fullName}</div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--accent)' }}>
+                {ROLE_LABELS[user.effectiveRole] ?? user.officialTitle}
+              </div>
+              {user.areaSummary && (
+                <div className="text-xs mt-1 leading-snug" style={{ color: 'var(--text-muted)' }}>
+                  Địa bàn: {user.areaSummary}
+                </div>
+              )}
+            </div>
+
+            {/* Full Navigation Links grouped cleanly (zero text truncation) */}
+            <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+              {drawerGroups.map((grp) => {
+                const groupItems = navItems.filter((i) => i.group === grp.key);
+                if (groupItems.length === 0) return null;
+                return (
+                  <div key={grp.key} className="space-y-1">
+                    <div
+                      className="px-2.5 text-[11px] font-bold uppercase tracking-wider"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {grp.title}
+                    </div>
+                    {groupItems.map((item) => {
+                      const active = isRouteActive(item.href);
+                      const Icon = item.icon;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                            color: active ? 'var(--accent)' : 'var(--text-primary)',
+                          }}
+                        >
+                          <span className="flex items-center gap-3 min-w-0">
+                            <Icon size={20} className="shrink-0" />
+                            <span className="leading-snug">{item.label}</span>
+                          </span>
+                          {item.badge !== undefined && item.badge > 0 && (
+                            <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-red-500 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                              {item.badge > 99 ? '99+' : item.badge}
+                            </span>
+                          )}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </nav>
+
+            {/* Drawer Footer: Theme Switcher + Logout */}
+            <div
+              className="p-3 border-t space-y-2.5 shrink-0"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl border"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setTheme('light')}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      theme === 'light' ? 'var(--bg-surface)' : 'transparent',
+                    color:
+                      theme === 'light'
+                        ? 'var(--text-primary)'
+                        : 'var(--text-muted)',
+                  }}
+                >
+                  <IconSun size={15} /> Bản Sáng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTheme('dark')}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      theme === 'dark' ? 'var(--bg-surface)' : 'transparent',
+                    color:
+                      theme === 'dark' ? 'var(--accent)' : 'var(--text-muted)',
+                  }}
+                >
+                  <IconMoon size={15} /> Bản Tối
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={logout}
+                className="w-full py-2.5 px-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 text-rose-600 dark:text-rose-400 cursor-pointer"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <IconLogout size={16} /> Đăng xuất tài khoản
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area — 100% fluid width on PC, safe bottom spacing on mobile */}
+      <div className="flex-1 min-w-0 flex flex-col pb-20 md:pb-0">
         {/* Delegation Banner (PRD Điều 5.7) */}
         {user.effectiveRole === 'PP_DEL' && user.activeDelegation && (
           <div className="bg-violet-600 text-white px-4 py-2 text-xs sm:text-sm font-medium flex items-center justify-between gap-2">
@@ -297,37 +529,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Topbar */}
         <header
-          className="h-14 sm:h-16 px-4 sm:px-6 border-b flex items-center justify-between gap-3 sticky top-0 z-20"
+          className="h-14 sm:h-16 px-3 sm:px-6 border-b flex items-center justify-between gap-2.5 sticky top-0 z-20"
           style={{
             backgroundColor: 'var(--bg-sidebar)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className="md:hidden w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs shrink-0"
+          <div className="flex items-center gap-2 min-w-0">
+            {/* Mobile Hamburger Menu Button */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Mở menu danh mục chức năng"
+              className="md:hidden p-2 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
               style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
               }}
             >
-              ĐC
-            </div>
+              <IconMenu size={20} />
+            </button>
+
             <div className="min-w-0">
               <div className="text-sm sm:text-base font-bold truncate">
                 Phòng Địa chất và Khoáng sản
               </div>
               <div
-                className="text-xs hidden sm:block truncate"
+                className="text-xs truncate"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {user.fullName} · {ROLE_LABELS[user.effectiveRole] ?? user.officialTitle}
-                {user.areaSummary ? ` · ${user.areaSummary}` : ''}
+                <span className="hidden sm:inline">
+                  {user.areaSummary ? ` · ${user.areaSummary}` : ''}
+                </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <Link
               href="/notifications"
               title="Trung tâm thông báo & nhắc việc"
@@ -356,54 +596,63 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
             </button>
-            <button
-              type="button"
-              onClick={logout}
-              className="md:hidden p-2 rounded-xl border cursor-pointer"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-              title="Đăng xuất"
-            >
-              <IconLogout size={18} />
-            </button>
           </div>
         </header>
 
         <main className="flex-1 w-full p-4 sm:p-6">{children}</main>
       </div>
 
-      {/* Mobile Bottom Nav (< 768px) */}
+      {/* Mobile Bottom Nav (< 768px) — 4 crystal-clear primary tabs + Full Menu button */}
       <nav
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t flex items-center justify-around px-1 py-1.5"
+        aria-label="Điều hướng nhanh trên di động"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t grid grid-cols-5 px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
         style={{
           backgroundColor: 'var(--bg-sidebar)',
           borderColor: 'var(--border-subtle)',
         }}
       >
-        {navItems.slice(0, 5).map((item) => {
-          const active =
-            item.href === '/'
-              ? pathname === '/'
-              : pathname.startsWith(item.href);
+        {bottomQuickTabs.map((item) => {
+          const active = isRouteActive(item.href);
           const Icon = item.icon;
           return (
             <Link
               key={item.href}
               href={item.href}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 rounded-lg text-[12px] font-medium"
+              className="flex flex-col items-center justify-center gap-1 py-1 px-0.5 rounded-xl transition-colors"
               style={{
-                color: active ? 'var(--accent)' : 'var(--text-muted)',
+                backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                color: active ? 'var(--accent)' : 'var(--text-secondary)',
               }}
             >
-              <Icon size={18} />
-              <span className="truncate max-w-[74px]">
-                {item.label.split(' ')[0]}
+              <Icon size={20} className="shrink-0" />
+              <span className="text-[11px] leading-tight font-semibold text-center whitespace-nowrap">
+                {item.mobileLabel}
               </span>
             </Link>
           );
         })}
+
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-expanded={mobileMenuOpen}
+          className="flex flex-col items-center justify-center gap-1 py-1 px-0.5 rounded-xl cursor-pointer transition-colors"
+          style={{
+            backgroundColor:
+              mobileMenuOpen || isCurrentRouteInMoreMenu
+                ? 'var(--accent-soft)'
+                : 'transparent',
+            color:
+              mobileMenuOpen || isCurrentRouteInMoreMenu
+                ? 'var(--accent)'
+                : 'var(--text-secondary)',
+          }}
+        >
+          <IconMenu size={20} className="shrink-0" />
+          <span className="text-[11px] leading-tight font-semibold text-center whitespace-nowrap">
+            Menu
+          </span>
+        </button>
       </nav>
     </div>
   );
