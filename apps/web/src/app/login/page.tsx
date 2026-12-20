@@ -18,8 +18,8 @@ interface DemoAccount {
 export default function LoginPage() {
   const { login } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [username, setUsername] = useState('nvthanh');
-  const [password, setPassword] = useState('Dcks@2026');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
@@ -35,7 +35,7 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await login(username, password);
+      await login(username.trim(), password);
     } catch (err: any) {
       setError(err?.message ?? 'Đăng nhập thất bại.');
     } finally {
@@ -44,11 +44,28 @@ export default function LoginPage() {
   };
 
   const hasDemo = demoAccounts.length > 0;
+  const isDark = theme === 'dark';
 
   return (
-    <div className="min-h-screen flex flex-col justify-center items-center px-4 py-8">
+    <div
+      className="relative min-h-screen flex flex-col justify-center items-center px-4 py-8 overflow-hidden bg-cover bg-bottom bg-no-repeat"
+      style={{
+        backgroundImage: "url('/login-bg.jpg')",
+      }}
+    >
+      {/* Theme-aware atmospheric overlay preserving Trống Đồng artwork in both Light & Dark modes */}
       <div
-        className={`w-full ${
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 transition-colors duration-300"
+        style={{
+          background: isDark
+            ? 'linear-gradient(180deg, rgba(11, 17, 32, 0.78) 0%, rgba(15, 23, 42, 0.66) 52%, rgba(45, 26, 8, 0.62) 100%)'
+            : 'linear-gradient(180deg, rgba(255, 251, 235, 0.18) 0%, rgba(255, 255, 255, 0.08) 50%, rgba(120, 53, 15, 0.16) 100%)',
+        }}
+      />
+
+      <div
+        className={`relative z-10 w-full ${
           hasDemo
             ? 'max-w-4xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch'
             : 'max-w-md'
@@ -58,7 +75,15 @@ export default function LoginPage() {
         <div
           className={`${
             hasDemo ? 'lg:col-span-6' : 'w-full'
-          } surface-card rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-between`}
+          } rounded-2xl p-6 sm:p-8 shadow-2xl border backdrop-blur-md flex flex-col justify-between transition-colors`}
+          style={{
+            backgroundColor: isDark
+              ? 'rgba(15, 23, 42, 0.88)'
+              : 'rgba(255, 255, 255, 0.92)',
+            borderColor: isDark
+              ? 'rgba(245, 158, 11, 0.24)'
+              : 'rgba(217, 119, 6, 0.26)',
+          }}
         >
           <div>
             <div className="flex items-center justify-between mb-6">
@@ -83,14 +108,17 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={toggleTheme}
-                title={theme === 'dark' ? 'Chuyển sang Bản Sáng' : 'Chuyển sang Bản Tối'}
+                title={isDark ? 'Chuyển sang Bản Sáng' : 'Chuyển sang Bản Tối'}
                 className="p-2 rounded-lg border cursor-pointer transition-colors"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   color: 'var(--text-secondary)',
+                  backgroundColor: isDark
+                    ? 'rgba(30, 41, 59, 0.7)'
+                    : 'rgba(255, 255, 255, 0.7)',
                 }}
               >
-                {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
+                {isDark ? <IconSun size={18} /> : <IconMoon size={18} />}
               </button>
             </div>
 
@@ -105,13 +133,15 @@ export default function LoginPage() {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
               <div>
                 <label className="block text-sm font-medium mb-1.5">
                   Tên đăng nhập
                 </label>
                 <input
                   type="text"
+                  name="username"
+                  autoComplete="off"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   required
@@ -121,7 +151,7 @@ export default function LoginPage() {
                     borderColor: 'var(--border-subtle)',
                     color: 'var(--text-primary)',
                   }}
-                  placeholder="Ví dụ: nvthanh"
+                  placeholder="Nhập tên đăng nhập"
                 />
               </div>
 
@@ -131,6 +161,8 @@ export default function LoginPage() {
                 </label>
                 <input
                   type="password"
+                  name="password"
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
@@ -140,6 +172,7 @@ export default function LoginPage() {
                     borderColor: 'var(--border-subtle)',
                     color: 'var(--text-primary)',
                   }}
+                  placeholder="Nhập mật khẩu"
                 />
               </div>
 
@@ -167,7 +200,17 @@ export default function LoginPage() {
 
         {/* Quick-Test Accounts Panel (Shown only when SHOW_DEMO_ACCOUNTS=true / dev) */}
         {hasDemo && (
-          <div className="lg:col-span-6 surface-card rounded-2xl p-6 shadow-sm flex flex-col">
+          <div
+            className="lg:col-span-6 rounded-2xl p-6 shadow-2xl border backdrop-blur-md flex flex-col transition-colors"
+            style={{
+              backgroundColor: isDark
+                ? 'rgba(15, 23, 42, 0.88)'
+                : 'rgba(255, 255, 255, 0.92)',
+              borderColor: isDark
+                ? 'rgba(245, 158, 11, 0.24)'
+                : 'rgba(217, 119, 6, 0.26)',
+            }}
+          >
             <h3 className="text-sm font-bold mb-1">
               Tài khoản kiểm thử theo Quy chế 12/2026 (Mật khẩu: Dcks@2026)
             </h3>
