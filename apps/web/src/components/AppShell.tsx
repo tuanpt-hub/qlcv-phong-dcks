@@ -12,6 +12,7 @@ import { LoadingState } from './LoadingState';
 import {
   IconBarChart,
   IconBell,
+  IconBookOpen,
   IconCalendar,
   IconClockZap,
   IconDashboard,
@@ -157,6 +158,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           { href: '/audit', label: 'Nhật ký hệ thống', mobileLabel: 'Nhật ký', icon: IconShield, group: 'admin' as const },
         ]
       : []),
+    {
+      href: '/guide',
+      label: 'Hướng dẫn sử dụng',
+      mobileLabel: 'Hướng dẫn',
+      icon: IconBookOpen,
+      group: 'admin',
+    },
   ];
 
   const isRouteActive = (href: string) =>
@@ -184,7 +192,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen w-full flex flex-col md:flex-row">
       {/* Desktop & Tablet Collapsible Icon-Rail Sidebar */}
       <aside
-        className={`hidden md:flex flex-col shrink-0 border-r transition-all duration-200 sticky top-0 h-screen ${
+        className={`hidden md:flex print:hidden flex-col shrink-0 border-r transition-all duration-200 sticky top-0 h-screen ${
           collapsed ? 'w-[70px]' : 'w-[252px]'
         }`}
         style={{
@@ -544,7 +552,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {/* Topbar — Single clean logo on mobile (no duplicate top hamburger menu!) */}
         <header
-          className="h-14 sm:h-16 px-3 sm:px-6 border-b flex items-center justify-between gap-2.5 sticky top-0 z-20"
+          className="h-14 sm:h-16 px-3 sm:px-6 border-b flex items-center justify-between gap-2.5 sticky top-0 z-20 print:hidden"
           style={{
             backgroundColor: 'var(--bg-sidebar)',
             borderColor: 'var(--border-subtle)',
@@ -619,7 +627,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile Bottom Nav (< 768px) — 4 crystal-clear primary tabs + single Menu button */}
       <nav
         aria-label="Điều hướng nhanh trên di động"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t grid grid-cols-5 px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
+        className="md:hidden print:hidden fixed bottom-0 left-0 right-0 z-30 border-t grid grid-cols-5 px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
         style={{
           backgroundColor: 'var(--bg-sidebar)',
           borderColor: 'var(--border-subtle)',
