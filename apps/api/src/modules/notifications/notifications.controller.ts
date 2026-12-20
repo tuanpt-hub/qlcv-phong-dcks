@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Headers,
@@ -75,6 +76,46 @@ export class NotificationsController {
     @Req() req: Request,
   ) {
     return this.notificationsService.listOutbox(user, req.ip);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('outbox/status')
+  async outboxStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    return this.notificationsService.getOutboxStatus(user, req.ip);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('outbox/dispatch')
+  async dispatchOutbox(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: { forceNow?: boolean; retryFailed?: boolean } | undefined,
+    @Req() req: Request,
+  ) {
+    return this.notificationsService.triggerDispatchByAdmin(
+      user,
+      body ?? {},
+      req.ip,
+    );
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('outbox/test-email')
+  async sendTestEmail(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: { to?: string } | undefined,
+    @Req() req: Request,
+  ) {
+    return this.notificationsService.sendTestEmailByAdmin(
+      user,
+      body?.to ?? '',
+      req.ip,
+    );
   }
 
   @ApiBearerAuth()

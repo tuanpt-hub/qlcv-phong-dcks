@@ -116,6 +116,387 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  async getOutboxStatus(actor: AuthenticatedUser, ipAddress?: string) {
+    await assertActionAllowed({
+      actor,
+      action: 'admin_system',
+      auditService: this.auditService,
+      resourceType: 'outbox',
+      ipAddress,
+    });
+
+    const [pendingEmail, sentEmail, failedEmail, pendingZalo] = await Promise.all([
+      this.prisma.outboxMessage.count({ where: { channel: 'EMAIL', status: 'PENDING' } }),
+      this.prisma.outboxMessage.count({ where: { channel: 'EMAIL', status: 'SENT' } }),
+      this.prisma.outboxMessage.count({ where: { channel: 'EMAIL', status: 'FAILED' } }),
+      this.prisma.outboxMessage.count({ where: { channel: 'ZALO_ZBS', status: 'PENDING' } }),
+    ]);
+
+    return {
+      provider: 'RESEND',
+      configured: Boolean(process.env.RESEND_API_KEY?.trim()),
+      emailFrom:
+        process.env.EMAIL_FROM?.trim() || 'QLCV Phòng ĐCKS <onboarding@resend.dev>',
+      counts: {
+        pendingEmail,
+        sentEmail,
+        failedEmail,
+        pendingZalo,
+      },
+    };
+  }
+
+  private buildEmailHtml(params: {
+    subject: string;
+    title: string;
+    body: string;
+    link?: string | null;
+  }): { html: string; text: string } {
+    const appBase =
+      process.env.WEB_APP_URL?.trim() || 'https://qlcv-phong-dcks.vercel.app';
+    const fullUrl = params.link
+      ? params.link.startsWith('http')
+        ? params.link
+        : `${appBase}${params.link.startsWith('/') ? '' : '/'}${params.link}`
+      : appBase;
+
+    const escapeHtml = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const safeTitle = escapeHtml(params.title);
+    const safeBody = escapeHtml(params.body).replace(/\n/g, '<br/>');
+
+    const html = `<!doctype html>
+<html lang="vi">
+<body style="margin:0;padding:24px;background:#f4f7fe;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+  <div style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden;">
+    <div style="background:#1d4ed8;padding:20px 24px;color:#ffffff;">
+      <div style="font-size:12px;letter-spacing:0.4px;opacity:0.9;text-transform:uppercase;">Sở Công Thương tỉnh Thanh Hóa</div>
+      <div style="font-size:17px;font-weight:700;margin-top:4px;">QLCV – Phòng Địa chất và Khoáng sản</div>
+    </div>
+    <div style="padding:24px;">
+      <h2 style="margin:0 0 12px 0;font-size:16px;color:#0f172a;">${safeTitle}</h2>
+      <p style="margin:0 0 20px 0;font-size:14px;line-height:1.6;color:#334155;">${safeBody}</p>
+      <a href="${fullUrl}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:10px;font-size:14px;font-weight:600;">Mở hệ thống QLCV</a>
+    </div>
+    <div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
+      Thông báo tự động theo Quy chế làm việc Phòng ĐCKS (giờ im lặng 21h00–06h30). Vui lòng không trả lời email này.
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const text = `${params.title}\n\n${params.body}\n\nTruy cập hệ thống: ${fullUrl}\n— QLCV Phòng Địa chất và Khoáng sản, Sở Công Thương tỉnh Thanh Hóa`;
+    return { html, text };
+  }
+
+  private async sendViaResend(params: {
+    to: string;
+    subject: string;
+    html: string;
+    text: string;
+  }): Promise<{ ok: true; id?: string } | { ok: false; status: number; error: string }> {
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    if (!apiKey) {
+      return {
+        ok: false,
+        status: 0,
+        error: 'Chưa cấu hình biến môi trường RESEND_API_KEY trên máy chủ API.',
+      };
+    }
+
+    const from =
+      process.env.EMAIL_FROM?.trim() || 'QLCV Phòng ĐCKS <onboarding@resend.dev>';
+
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [params.to],
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+        }),
+      });
+
+      const bodyText = await res.text();
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(bodyText);
+      } catch {
+        // plain text fallback
+      }
+
+      if (!res.ok) {
+        const msg =
+          parsed?.message ||
+          parsed?.error ||
+          `Resend HTTP ${res.status}: ${bodyText.slice(0, 200)}`;
+        return { ok: false, status: res.status, error: String(msg) };
+      }
+
+      return { ok: true, id: parsed?.id };
+    } catch (err: any) {
+      return {
+        ok: false,
+        status: 500,
+        error: err?.message ?? 'Lỗi kết nối mạng tới Resend API.',
+      };
+    }
+  }
+
+  /**
+   * Dispatches pending EMAIL rows in outbox_messages via Resend API.
+   * Respects Quiet Hours (scheduledAt <= now) unless forceNow is true.
+   * Deduplicates identical pending emails in the same batch before sending.
+   */
+  async dispatchPendingOutbox(options?: {
+    forceNow?: boolean;
+    retryFailed?: boolean;
+    limit?: number;
+  }) {
+    const forceNow = Boolean(options?.forceNow);
+    const retryFailed = Boolean(options?.retryFailed);
+    const limit = Math.min(Math.max(options?.limit ?? 40, 1), 100);
+    const now = new Date();
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    const emailFrom =
+      process.env.EMAIL_FROM?.trim() || 'QLCV Phòng ĐCKS <onboarding@resend.dev>';
+
+    if (!apiKey) {
+      const pendingEmail = await this.prisma.outboxMessage.count({
+        where: { channel: 'EMAIL', status: 'PENDING' },
+      });
+      return {
+        provider: 'RESEND',
+        providerConfigured: false,
+        emailFrom,
+        sent: 0,
+        failed: 0,
+        deduplicated: 0,
+        pendingRemaining: pendingEmail,
+        message:
+          'Chưa cấu hình RESEND_API_KEY trên máy chủ API. Email vẫn được giữ an toàn ở trạng thái PENDING.',
+        errors: [] as Array<{ id: string; recipient: string; error: string }>,
+      };
+    }
+
+    const statuses = retryFailed ? ['PENDING', 'FAILED'] : ['PENDING'];
+    const candidates = await this.prisma.outboxMessage.findMany({
+      where: {
+        channel: 'EMAIL',
+        status: { in: statuses },
+        ...(forceNow ? {} : { scheduledAt: { lte: now } }),
+      },
+      orderBy: { scheduledAt: 'desc' },
+      take: limit,
+    });
+
+    // Deduplicate identical (recipient + subject) within pending batch so users never receive duplicate emails
+    const seenKeys = new Set<string>();
+    const toSend: typeof candidates = [];
+    let deduplicated = 0;
+
+    for (const msg of candidates) {
+      const key = `${msg.recipient.toLowerCase()}::${msg.subject ?? ''}`;
+      if (seenKeys.has(key)) {
+        await this.prisma.outboxMessage.update({
+          where: { id: msg.id },
+          data: {
+            status: 'SKIPPED_DUPLICATE',
+            lastError: 'Đã gộp bản ghi trùng trong hàng đợi',
+          },
+        });
+        deduplicated++;
+        continue;
+      }
+      seenKeys.add(key);
+      toSend.push(msg);
+    }
+
+    let sent = 0;
+    let failed = 0;
+    const errors: Array<{ id: string; recipient: string; error: string }> = [];
+
+    for (let i = 0; i < toSend.length; i++) {
+      const msg = toSend[i];
+      const payload = (msg.payload ?? {}) as Record<string, any>;
+      const subject = msg.subject || '[QLCV Phòng ĐCKS] Thông báo công việc';
+      const title =
+        typeof payload.title === 'string' && payload.title.trim()
+          ? payload.title
+          : subject.replace(/^\[QLCV Phòng ĐCKS\]\s*/, '');
+      const body =
+        typeof payload.body === 'string' && payload.body.trim()
+          ? payload.body
+          : payload.requestedAt
+            ? 'Hệ thống ghi nhận yêu cầu đặt lại mật khẩu tài khoản QLCV Phòng ĐCKS. Vui lòng liên hệ Quản trị hệ thống / Trưởng phòng để nhận mật khẩu tạm thời.'
+            : 'Bạn có thông báo mới trên hệ thống QLCV Phòng Địa chất và Khoáng sản.';
+
+      const { html, text } = this.buildEmailHtml({
+        subject,
+        title,
+        body,
+        link: typeof payload.link === 'string' ? payload.link : '/notifications',
+      });
+
+      const result = await this.sendViaResend({
+        to: msg.recipient,
+        subject,
+        html,
+        text,
+      });
+
+      if (result.ok) {
+        await this.prisma.outboxMessage.update({
+          where: { id: msg.id },
+          data: {
+            status: 'SENT',
+            sentAt: new Date(),
+            attempts: { increment: 1 },
+            lastError: null,
+          },
+        });
+        sent++;
+      } else {
+        const nextAttempts = msg.attempts + 1;
+        const isPermanent4xx =
+          result.status >= 400 && result.status < 500 && result.status !== 429;
+        const nextStatus = isPermanent4xx || nextAttempts >= 3 ? 'FAILED' : 'PENDING';
+        await this.prisma.outboxMessage.update({
+          where: { id: msg.id },
+          data: {
+            status: nextStatus,
+            attempts: { increment: 1 },
+            lastError: result.error.slice(0, 500),
+          },
+        });
+        failed++;
+        errors.push({ id: msg.id, recipient: msg.recipient, error: result.error });
+      }
+
+      // Respect Resend free-tier 2 req/s rate limit when sending multiple emails
+      if (i < toSend.length - 1) {
+        await new Promise((r) => setTimeout(r, 550));
+      }
+    }
+
+    const pendingRemaining = await this.prisma.outboxMessage.count({
+      where: { channel: 'EMAIL', status: 'PENDING' },
+    });
+
+    return {
+      provider: 'RESEND',
+      providerConfigured: true,
+      emailFrom,
+      sent,
+      failed,
+      deduplicated,
+      pendingRemaining,
+      message:
+        sent > 0 && failed === 0
+          ? `Đã gửi thành công ${sent} email qua Resend${deduplicated > 0 ? ` (đã gộp ${deduplicated} bản ghi trùng)` : ''}.`
+          : sent === 0 && failed === 0
+            ? 'Không có email nào đang chờ gửi.'
+            : `Đã gửi ${sent} email, gặp lỗi ${failed} email${deduplicated > 0 ? `, gộp ${deduplicated} bản ghi trùng` : ''}.`,
+      errors,
+    };
+  }
+
+  async triggerDispatchByAdmin(
+    actor: AuthenticatedUser,
+    options: { forceNow?: boolean; retryFailed?: boolean },
+    ipAddress?: string,
+  ) {
+    await assertActionAllowed({
+      actor,
+      action: 'admin_system',
+      auditService: this.auditService,
+      resourceType: 'outbox',
+      ipAddress,
+    });
+
+    const result = await this.dispatchPendingOutbox({
+      forceNow: options.forceNow ?? true,
+      retryFailed: options.retryFailed ?? false,
+    });
+
+    await this.auditService.log({
+      actorId: actor.id,
+      actorRole: actor.effectiveRole,
+      action: 'dispatch_outbox_email',
+      resourceType: 'outbox',
+      outcome: 'ALLOWED',
+      reason: `Gửi hàng đợi Email (Resend): thành công ${result.sent}, lỗi ${result.failed}, gộp trùng ${result.deduplicated}`,
+      ipAddress,
+    });
+
+    return result;
+  }
+
+  async sendTestEmailByAdmin(
+    actor: AuthenticatedUser,
+    toEmail: string,
+    ipAddress?: string,
+  ) {
+    await assertActionAllowed({
+      actor,
+      action: 'admin_system',
+      auditService: this.auditService,
+      resourceType: 'outbox',
+      ipAddress,
+    });
+
+    const trimmed = (toEmail || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      return {
+        ok: false,
+        error: 'Địa chỉ email nhận thử nghiệm không hợp lệ.',
+      };
+    }
+
+    const subject = '[QLCV Phòng ĐCKS] Email kiểm tra kết nối Resend thành công';
+    const { html, text } = this.buildEmailHtml({
+      subject,
+      title: 'Kiểm tra gửi Email tự động từ hệ thống QLCV',
+      body: `Xin chào! Đây là email kiểm tra được gửi bởi ${actor.fullName} từ Trung tâm Thông báo QLCV Phòng Địa chất và Khoáng sản (Sở Công Thương tỉnh Thanh Hóa) qua Resend API.`,
+      link: '/notifications',
+    });
+
+    const sendRes = await this.sendViaResend({
+      to: trimmed,
+      subject,
+      html,
+      text,
+    });
+
+    await this.prisma.outboxMessage.create({
+      data: {
+        channel: 'EMAIL',
+        recipient: trimmed,
+        subject,
+        payload: { testBy: actor.username },
+        status: sendRes.ok ? 'SENT' : 'FAILED',
+        attempts: 1,
+        sentAt: sendRes.ok ? new Date() : null,
+        lastError: sendRes.ok ? null : sendRes.error.slice(0, 500),
+      },
+    });
+
+    return sendRes.ok
+      ? { ok: true, id: sendRes.id, recipient: trimmed }
+      : { ok: false, error: sendRes.error, recipient: trimmed };
+  }
+
   async triggerSweepByAdmin(actor: AuthenticatedUser, ipAddress?: string) {
     await assertActionAllowed({
       actor,
@@ -133,7 +514,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       action: 'run_reminder_sweep',
       resourceType: 'scheduler',
       outcome: 'ALLOWED',
-      reason: `Chạy quét nhắc việc tự động: ${summary.totalNotificationsCreated} thông báo, ${summary.outboxQueued} tin Email/Zalo ZBS`,
+      reason: `Chạy quét nhắc việc tự động: ${summary.totalNotificationsCreated} thông báo, ${summary.outboxQueued} tin Email/Zalo ZBS (đã gửi ${summary.dispatch?.sent ?? 0} email)`,
       ipAddress,
     });
 
@@ -148,13 +529,17 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
    * 4. TTHC 2-calendar-day completeness check (Điều 10.1)
    * 5. Pause Clock > 30 days warning
    * 6. Expiring Mine Licenses <= 6 months (180 days)
-   * Enforces quiet hours (21:00–06:30) and never leaks document contents to Zalo ZBS (Section 8.2).
+   * Enforces quiet hours (21:00–06:30), deduplicates same-day outbox entries,
+   * automatically dispatches due emails via Resend when configured,
+   * and never leaks document contents to Zalo ZBS (Section 8.2).
    */
   async executeReminderSweep(now: Date = new Date()) {
     const scheduledAt = nextExternalDeliveryTime(now);
     const quietHoursDeferred = isQuietHoursVietnam(now);
+    const todayVnKey = toVietnamDateKey(now);
+    const startOfTodayVn = new Date(`${todayVnKey}T00:00:00+07:00`);
 
-    const [tasks, mines, tpUsers] = await Promise.all([
+    const [tasks, mines, tpUsers, existingTodayOutbox] = await Promise.all([
       this.prisma.task.findMany({
         where: { status: { notIn: ['COMPLETED', 'CANCELED'] } },
         include: {
@@ -173,7 +558,20 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         where: { systemRole: 'TP', isActive: true },
         select: { id: true, email: true, phoneZalo: true },
       }),
+      this.prisma.outboxMessage.findMany({
+        where: {
+          scheduledAt: { gte: startOfTodayVn },
+          status: { in: ['PENDING', 'SENT'] },
+        },
+        select: { channel: true, recipient: true, subject: true },
+      }),
     ]);
+
+    const todayOutboxKeys = new Set(
+      existingTodayOutbox.map(
+        (m) => `${m.channel}::${m.recipient.toLowerCase()}::${m.subject ?? ''}`,
+      ),
+    );
 
     const counts = {
       overdue: 0,
@@ -185,6 +583,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       expiringMines: 0,
       totalNotificationsCreated: 0,
       outboxQueued: 0,
+      outboxDeduplicated: 0,
       quietHoursDeferred,
       scheduledDeliveryAt: scheduledAt.toISOString(),
     };
@@ -209,32 +608,45 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       counts.totalNotificationsCreated++;
 
       if (params.email) {
-        await this.prisma.outboxMessage.create({
-          data: {
-            channel: 'EMAIL',
-            recipient: params.email,
-            subject: `[QLCV Phòng ĐCKS] ${params.title}`,
-            payload: { title: params.title, body: params.body, link: params.link },
-            status: 'PENDING',
-            scheduledAt,
-          },
-        });
-        counts.outboxQueued++;
+        const subject = `[QLCV Phòng ĐCKS] ${params.title}`;
+        const key = `EMAIL::${params.email.toLowerCase()}::${subject}`;
+        if (todayOutboxKeys.has(key)) {
+          counts.outboxDeduplicated++;
+        } else {
+          todayOutboxKeys.add(key);
+          await this.prisma.outboxMessage.create({
+            data: {
+              channel: 'EMAIL',
+              recipient: params.email,
+              subject,
+              payload: { title: params.title, body: params.body, link: params.link },
+              status: 'PENDING',
+              scheduledAt,
+            },
+          });
+          counts.outboxQueued++;
+        }
       }
 
       // PRD Section 8.2: Never include confidential file/document details in Zalo ZBS payload
       if (params.phoneZalo) {
-        await this.prisma.outboxMessage.create({
-          data: {
-            channel: 'ZALO_ZBS',
-            recipient: params.phoneZalo,
-            subject: null,
-            payload: { template: 'QLCV_REMINDER_GENERIC', summary: params.zaloGenericSummary },
-            status: 'PENDING',
-            scheduledAt,
-          },
-        });
-        counts.outboxQueued++;
+        const key = `ZALO_ZBS::${params.phoneZalo.toLowerCase()}::`;
+        if (todayOutboxKeys.has(key)) {
+          counts.outboxDeduplicated++;
+        } else {
+          todayOutboxKeys.add(key);
+          await this.prisma.outboxMessage.create({
+            data: {
+              channel: 'ZALO_ZBS',
+              recipient: params.phoneZalo,
+              subject: null,
+              payload: { template: 'QLCV_REMINDER_GENERIC', summary: params.zaloGenericSummary },
+              status: 'PENDING',
+              scheduledAt,
+            },
+          });
+          counts.outboxQueued++;
+        }
       }
     };
 
@@ -339,6 +751,12 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    return counts;
+    // Automatically dispatch due EMAIL entries via Resend if configured (respecting Quiet Hours)
+    const dispatch = await this.dispatchPendingOutbox({ forceNow: false });
+
+    return {
+      ...counts,
+      dispatch,
+    };
   }
 }
