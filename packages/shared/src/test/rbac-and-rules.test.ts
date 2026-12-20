@@ -127,4 +127,14 @@ describe('Shared RBAC & Workflow Rules (PRD v2.0)', () => {
     const shifted = addWorkingDays('2027-01-08T17:00:00+07:00', paused, holidays);
     assert.equal(toVietnamDateKey(shifted), '2027-01-19');
   });
+
+  it('Admin granular permissionOverrides can grant or revoke individual actions per user', () => {
+    const cvWithExtra: ActorContext = {
+      ...cv,
+      permissionOverrides: { import_eoffice: true, edit_mine: false },
+    };
+    assert.equal(canDo(cvWithExtra, 'import_eoffice').allowed, true);
+    assert.equal(canDo(cvWithExtra, 'edit_mine').allowed, false);
+    assert.equal(canDo(cvWithExtra, 'assign_any').allowed, false);
+  });
 });

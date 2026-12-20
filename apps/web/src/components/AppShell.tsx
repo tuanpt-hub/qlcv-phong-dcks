@@ -24,6 +24,7 @@ import {
   IconSun,
   IconUpload,
   IconUserCheck,
+  IconUserCog,
   IconUsers,
 } from './Icons';
 
@@ -106,7 +107,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       : []),
     { href: '/notifications', label: 'Thông báo & Nhắc việc', icon: IconBell },
     ...(canAudit
-      ? [{ href: '/audit', label: 'Nhật ký hệ thống', icon: IconShield }]
+      ? [
+          { href: '/admin/users', label: 'Quản trị người dùng', icon: IconUserCog },
+          { href: '/audit', label: 'Nhật ký hệ thống', icon: IconShield },
+        ]
       : []),
   ];
 

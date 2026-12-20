@@ -1,5 +1,41 @@
 import { ActionCode, SystemRole } from './enums';
 
+export interface ActionMeta {
+  code: ActionCode;
+  group: string;
+  label: string;
+  regulationRef: string;
+  sensitive?: boolean;
+}
+
+export const ACTION_CATALOG: ActionMeta[] = [
+  { code: 'assign_any', group: 'Giao việc & eOffice', label: 'Giao / điều phối việc toàn Phòng', regulationRef: 'Đ5.1, Đ5.7' },
+  { code: 'import_eoffice', group: 'Giao việc & eOffice', label: 'Nhập nhiệm vụ hàng loạt từ eOffice (4 bước)', regulationRef: 'Đ5.1, Đ5.7' },
+  { code: 'self_create_task', group: 'Giao việc & eOffice', label: 'Tự thêm nhiệm vụ phát sinh cho bản thân', regulationRef: 'Đ9.3' },
+  { code: 'cancel_task', group: 'Giao việc & eOffice', label: 'Hủy nhiệm vụ (khóa mã NV)', regulationRef: 'Đ5.4', sensitive: true },
+
+  { code: 'create_team', group: 'Tổ công tác', label: 'Thành lập Tổ công tác mới', regulationRef: 'Đ5.2, Đ7.1' },
+  { code: 'edit_team', group: 'Tổ công tác', label: 'Chỉnh sửa thông tin & thành viên Tổ', regulationRef: 'Đ7.2' },
+  { code: 'assign_in_team', group: 'Tổ công tác', label: 'Giao việc trong phạm vi Tổ công tác', regulationRef: 'Đ7.2' },
+  { code: 'change_team_leader', group: 'Tổ công tác', label: 'Chỉ định / thay đổi Tổ trưởng', regulationRef: 'Đ5.2, Đ7.1', sensitive: true },
+
+  { code: 'edit_task_execution', group: 'Xử lý & Duyệt 2 cấp', label: 'Cập nhật tiến độ, checklist, chuyển bước & tạm dừng', regulationRef: 'Đ8.1, Đ8.2' },
+  { code: 'report_complete', group: 'Xử lý & Duyệt 2 cấp', label: 'Báo cáo hoàn thành bằng số VB eOffice', regulationRef: 'Đ11.1' },
+  { code: 'give_coord_opinion', group: 'Xử lý & Duyệt 2 cấp', label: 'Ghi ý kiến phối hợp / kiểm soát 24h', regulationRef: 'Đ6.2, Đ10.3' },
+  { code: 'approve_tt', group: 'Xử lý & Duyệt 2 cấp', label: 'Xác nhận / trả lại cấp Tổ trưởng', regulationRef: 'Đ7.4, Đ11.2' },
+  { code: 'approve_tp', group: 'Xử lý & Duyệt 2 cấp', label: 'Xác nhận hoàn thành cấp Trưởng phòng & chấm 1–5★', regulationRef: 'Đ5.4, Đ12.3', sensitive: true },
+  { code: 'give_lds_directive', group: 'Xử lý & Duyệt 2 cấp', label: 'Ghi ý kiến chỉ đạo Lãnh đạo', regulationRef: 'Đ15' },
+
+  { code: 'edit_own_schedule', group: 'Lịch tuần & CSDL Mỏ', label: 'Đăng ký / chỉnh sửa lịch công tác cá nhân', regulationRef: 'Đ13.1' },
+  { code: 'approve_schedule', group: 'Lịch tuần & CSDL Mỏ', label: 'Phê duyệt lịch công tác tuần toàn Phòng', regulationRef: 'Đ13.1' },
+  { code: 'edit_mine', group: 'Lịch tuần & CSDL Mỏ', label: 'Thêm / chỉnh sửa CSDL Mỏ khoáng sản dùng chung', regulationRef: 'Đ14.2' },
+  { code: 'undo_mine', group: 'Lịch tuần & CSDL Mỏ', label: 'Hoàn tác lịch sử chỉnh sửa mỏ', regulationRef: 'Đ14.2', sensitive: true },
+  { code: 'delete_mine', group: 'Lịch tuần & CSDL Mỏ', label: 'Xóa mềm hồ sơ mỏ khoáng sản', regulationRef: 'Đ14.2', sensitive: true },
+
+  { code: 'manage_delegation', group: 'Ủy quyền & Quản trị', label: 'Thiết lập / hủy ủy quyền điều hành (Đ5.7)', regulationRef: 'Đ5.7', sensitive: true },
+  { code: 'admin_system', group: 'Ủy quyền & Quản trị', label: 'Quản trị người dùng, phân quyền & Nhật ký hệ thống', regulationRef: 'Phụ lục I.1đ', sensitive: true },
+];
+
 export interface DelegationPermissions {
   assign: boolean;
   approve: boolean;
@@ -17,12 +53,15 @@ export interface ActiveDelegation {
   permissions: DelegationPermissions;
 }
 
+export type PermissionOverrides = Partial<Record<ActionCode, boolean>>;
+
 export interface ActorContext {
   id: string;
   systemRole: SystemRole;
   ledTeamIds: string[];
   memberTeamIds: string[];
   activeDelegation?: ActiveDelegation | null;
+  permissionOverrides?: PermissionOverrides | null;
 }
 
 export interface RbacResourceContext {
@@ -75,6 +114,18 @@ export function canDo(
   action: ActionCode,
   ctx: RbacResourceContext = {},
 ): RbacDecision {
+  // Explicit per-user permission override configured by TP/ADMIN
+  const explicitOverride = actor.permissionOverrides?.[action];
+  if (explicitOverride === false) {
+    return deny(
+      'Quyền thao tác này đã bị Quản trị viên thu hồi đối với tài khoản của bạn.',
+      'Phân quyền chi tiết bởi Quản trị viên',
+    );
+  }
+  if (explicitOverride === true) {
+    return allow();
+  }
+
   const role = actor.systemRole;
   const isTP = role === 'TP';
   const isAdmin = role === 'ADMIN';

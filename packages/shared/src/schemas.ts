@@ -290,4 +290,55 @@ export const UpsertMineSchema = z.object({
 });
 export type UpsertMineInput = z.infer<typeof UpsertMineSchema>;
 
+// ========================
+// ADMIN: User Management & Granular Permissions
+// ========================
+export const PermissionOverridesSchema = z.record(z.string(), z.boolean().nullable());
+
+export const AdminCreateUserSchema = z.object({
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(3, 'Tên đăng nhập tối thiểu 3 ký tự')
+    .max(64)
+    .regex(/^[a-z0-9._-]+$/, 'Tên đăng nhập chỉ gồm chữ thường không dấu, số và ký tự . _ -'),
+  password: z.string().min(8, 'Mật khẩu tối thiểu 8 ký tự').max(128),
+  fullName: z.string().trim().min(2, 'Nhập họ và tên').max(150),
+  email: z.string().trim().toLowerCase().email('Email không hợp lệ').max(180),
+  phoneZalo: z.string().trim().max(20).optional().nullable(),
+  systemRole: z.enum(['TP', 'PP', 'CV', 'LDS', 'ADMIN']),
+  officialTitle: z.enum([
+    'Trưởng phòng',
+    'Phó trưởng phòng',
+    'Chuyên viên',
+    'Lãnh đạo Sở',
+  ]),
+  areaSummary: z.string().trim().max(255).optional().nullable(),
+  communesList: z.string().trim().max(2000).optional().nullable(),
+  memberTeamIds: z.array(z.string().uuid()).default([]),
+  permissionOverrides: PermissionOverridesSchema.default({}),
+});
+export type AdminCreateUserInput = z.infer<typeof AdminCreateUserSchema>;
+
+export const AdminUpdateUserSchema = z.object({
+  fullName: z.string().trim().min(2).max(150).optional(),
+  email: z.string().trim().toLowerCase().email('Email không hợp lệ').max(180).optional(),
+  phoneZalo: z.string().trim().max(20).nullable().optional(),
+  systemRole: z.enum(['TP', 'PP', 'CV', 'LDS', 'ADMIN']).optional(),
+  officialTitle: z
+    .enum(['Trưởng phòng', 'Phó trưởng phòng', 'Chuyên viên', 'Lãnh đạo Sở'])
+    .optional(),
+  areaSummary: z.string().trim().max(255).nullable().optional(),
+  communesList: z.string().trim().max(2000).nullable().optional(),
+  isActive: z.boolean().optional(),
+  memberTeamIds: z.array(z.string().uuid()).optional(),
+  permissionOverrides: PermissionOverridesSchema.optional(),
+});
+export type AdminUpdateUserInput = z.infer<typeof AdminUpdateUserSchema>;
+
+export const AdminResetPasswordSchema = z.object({
+  newPassword: z.string().min(8, 'Mật khẩu mới tối thiểu 8 ký tự').max(128),
+});
+
 

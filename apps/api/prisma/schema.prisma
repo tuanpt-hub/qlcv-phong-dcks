@@ -97,9 +97,10 @@ model User {
   failedLoginCount Int       @default(0) @map("failed_login_count")
   lockedUntil      DateTime? @map("locked_until")
   lastResetSentAt  DateTime? @map("last_reset_sent_at")
-  themePref        String    @default("light") @map("theme_pref") @db.VarChar(16)
-  notifPrefs       Json      @default("{}") @map("notif_prefs")
-  createdAt        DateTime  @default(now()) @map("created_at")
+  themePref           String    @default("light") @map("theme_pref") @db.VarChar(16)
+  notifPrefs          Json      @default("{}") @map("notif_prefs")
+  permissionOverrides Json      @default("{}") @map("permission_overrides")
+  createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
   ledTeams          Team[]          @relation("TeamLeader")

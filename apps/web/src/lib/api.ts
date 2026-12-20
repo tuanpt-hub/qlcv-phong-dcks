@@ -1,6 +1,7 @@
 import type {
   ActiveDelegation,
   EffectiveRoleBadge,
+  PermissionOverrides,
   QuickUpdateColor,
   SystemRole,
   TaskPriority,
@@ -38,6 +39,7 @@ export interface ApiUser {
   ledTeamIds: string[];
   memberTeamIds: string[];
   activeDelegation: ActiveDelegation | null;
+  permissionOverrides?: PermissionOverrides | null;
 }
 
 export interface StaffMember {

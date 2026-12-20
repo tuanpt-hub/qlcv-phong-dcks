@@ -252,3 +252,19 @@ export const IconTrash = ({ size, className }: IconProps) => (
     <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
   </svg>
 );
+
+export const IconUserCog = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+    <circle cx="8.5" cy="7" r="4" />
+    <circle cx="18" cy="15" r="3" />
+    <path d="M18 10.5V12M18 18v1.5M13.5 15H15M21 15h1.5" />
+  </svg>
+);
+
+export const IconLock = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <rect x="3" y="11" width="18" height="11" rx="2" />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+  </svg>
+);

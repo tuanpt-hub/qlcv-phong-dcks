@@ -151,6 +151,7 @@ export class AuthService {
       ledTeamIds: user.ledTeams.map((t) => t.id),
       memberTeamIds: user.teamMemberships.map((m) => m.teamId),
       activeDelegation,
+      permissionOverrides: (user.permissionOverrides ?? {}) as Record<string, boolean>,
     };
 
     const accessToken = await this.jwtService.signAsync({

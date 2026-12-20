@@ -5,6 +5,7 @@ import {
   ActiveDelegation,
   DelegationPermissions,
   getEffectiveRole,
+  PermissionOverrides,
   SystemRole,
 } from '@qlcv/shared';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -28,8 +29,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   /**
-   * Loads live user state, team leaderships, and active delegation on every request
-   * so revoked delegations or role updates take effect immediately without stale JWT claims.
+   * Loads live user state, team leaderships, active delegation, and admin permissionOverrides
+   * on every request so role/permission updates take effect immediately without stale JWT claims.
    */
   async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
     const now = new Date();
@@ -79,12 +80,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         }
       : null;
 
+    const permissionOverrides = (user.permissionOverrides ??
+      {}) as unknown as PermissionOverrides;
+
     const baseActor = {
       id: user.id,
       systemRole: user.systemRole as SystemRole,
       ledTeamIds: user.ledTeams.map((t) => t.id),
       memberTeamIds: user.teamMemberships.map((m) => m.teamId),
       activeDelegation,
+      permissionOverrides,
     };
 
     return {
