@@ -100,6 +100,8 @@ export default function AdminUsersPage() {
   // Reset password modal
   const [resetTarget, setResetTarget] = useState<AdminUserRow | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -144,6 +146,7 @@ export default function AdminUsersPage() {
 
   const openCreate = () => {
     setError(null);
+    setModalError(null);
     setNotice(null);
     setEditingId(null);
     setModalTab('profile');
@@ -164,6 +167,7 @@ export default function AdminUsersPage() {
 
   const openEdit = (u: AdminUserRow, initialTab: 'profile' | 'permissions' = 'profile') => {
     setError(null);
+    setModalError(null);
     setNotice(null);
     setEditingId(u.id);
     setModalTab(initialTab);
@@ -209,7 +213,7 @@ export default function AdminUsersPage() {
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError(null);
+    setModalError(null);
     try {
       if (modalMode === 'create') {
         await apiFetch('/users', {
@@ -244,11 +248,12 @@ export default function AdminUsersPage() {
         });
         setNotice(`Đã cập nhật thông tin và phân quyền cho @${form.username}.`);
       }
+      setModalError(null);
       setModalMode(null);
       await load();
       await refreshUser();
     } catch (err: any) {
-      setError(err?.message ?? 'Không thể lưu tài khoản người dùng.');
+      setModalError(err?.message ?? 'Không thể lưu tài khoản người dùng.');
     } finally {
       setBusy(false);
     }
@@ -294,18 +299,19 @@ export default function AdminUsersPage() {
     e.preventDefault();
     if (!resetTarget) return;
     setBusy(true);
-    setError(null);
+    setResetError(null);
     try {
       await apiFetch(`/users/${resetTarget.id}/reset-password`, {
         method: 'POST',
         body: JSON.stringify({ newPassword }),
       });
       setNotice(`Đã đặt lại mật khẩu chuẩn TK-03 cho @${resetTarget.username}.`);
+      setResetError(null);
       setResetTarget(null);
       setNewPassword('');
       await load();
     } catch (err: any) {
-      setError(err?.message ?? 'Không thể đặt lại mật khẩu.');
+      setResetError(err?.message ?? 'Không thể đặt lại mật khẩu.');
     } finally {
       setBusy(false);
     }
@@ -648,7 +654,10 @@ export default function AdminUsersPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setModalMode(null)}
+                onClick={() => {
+                  setModalError(null);
+                  setModalMode(null);
+                }}
                 className="p-1.5 rounded-lg cursor-pointer"
               >
                 <IconX size={18} />
@@ -684,6 +693,22 @@ export default function AdminUsersPage() {
                 2. Phân quyền chi tiết ({Object.keys(form.permissionOverrides).length} tùy chỉnh)
               </button>
             </div>
+
+            {modalError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 text-sm flex items-start justify-between gap-2"
+              >
+                <span className="font-medium break-words">{modalError}</span>
+                <button
+                  type="button"
+                  onClick={() => setModalError(null)}
+                  className="p-0.5 cursor-pointer shrink-0"
+                >
+                  <IconX size={15} />
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleSaveUser} className="space-y-4">
               {modalTab === 'profile' && (
@@ -985,10 +1010,22 @@ export default function AdminUsersPage() {
                 </div>
               )}
 
+              {modalError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 text-sm font-medium break-words"
+                >
+                  {modalError}
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                 <button
                   type="button"
-                  onClick={() => setModalMode(null)}
+                  onClick={() => {
+                    setModalError(null);
+                    setModalMode(null);
+                  }}
                   className="px-4 py-2 rounded-xl border text-sm cursor-pointer"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
@@ -1020,10 +1057,32 @@ export default function AdminUsersPage() {
               <h3 className="text-base font-bold flex items-center gap-1.5">
                 <IconLock size={17} /> Đặt lại mật khẩu: @{resetTarget.username}
               </h3>
-              <button type="button" onClick={() => setResetTarget(null)} className="p-1 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetError(null);
+                  setResetTarget(null);
+                }}
+                className="p-1 cursor-pointer"
+              >
                 <IconX size={18} />
               </button>
             </div>
+            {resetError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 text-sm flex items-start justify-between gap-2"
+              >
+                <span className="font-medium break-words">{resetError}</span>
+                <button
+                  type="button"
+                  onClick={() => setResetError(null)}
+                  className="p-0.5 cursor-pointer shrink-0"
+                >
+                  <IconX size={15} />
+                </button>
+              </div>
+            )}
             <form onSubmit={handleResetPassword} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">
@@ -1045,7 +1104,10 @@ export default function AdminUsersPage() {
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setResetTarget(null)}
+                  onClick={() => {
+                    setResetError(null);
+                    setResetTarget(null);
+                  }}
                   className="px-4 py-2 rounded-xl border text-sm cursor-pointer"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >

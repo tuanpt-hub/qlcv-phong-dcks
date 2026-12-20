@@ -194,6 +194,11 @@ export default function MinesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [mineModalError, setMineModalError] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogNotice, setCatalogNotice] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailNotice, setDetailNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Detail & History modal
@@ -432,13 +437,14 @@ export default function MinesPage() {
         ownerId: target.ownerId ?? '',
       });
     }
+    setMineModalError(null);
     setEditingMine(target);
   };
 
   const handleSaveMine = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError(null);
+    setMineModalError(null);
     try {
       const areaM2Num = form.areaM2.trim() ? Number(form.areaM2.replace(/,/g, '')) : null;
       const payload = {
@@ -479,10 +485,11 @@ export default function MinesPage() {
         });
         setNotice(`Đã cập nhật hồ sơ mỏ "${payload.name}".`);
       }
+      setMineModalError(null);
       setEditingMine(null);
       await load();
     } catch (err: any) {
-      setError(err?.message ?? 'Không thể lưu hồ sơ mỏ.');
+      setMineModalError(err?.message ?? 'Không thể lưu hồ sơ mỏ.');
     } finally {
       setBusy(false);
     }
@@ -517,17 +524,26 @@ export default function MinesPage() {
     }
   };
 
-  const handleCreateReviewTask = async (mine: MineItem) => {
+  const handleCreateReviewTask = async (mine: MineItem, fromDetailModal = false) => {
     setBusy(true);
-    setError(null);
+    if (fromDetailModal) {
+      setDetailError(null);
+      setDetailNotice(null);
+    } else {
+      setError(null);
+    }
     try {
       const created = await apiFetch<{ code: string; title: string }>(
         `/mines/${mine.id}/create-review-task`,
         { method: 'POST' },
       );
-      setNotice(`Đã tạo nhanh nhiệm vụ rà soát ${created.code}: ${created.title}`);
+      const msg = `Đã tạo nhanh nhiệm vụ rà soát ${created.code}: ${created.title}`;
+      if (fromDetailModal) setDetailNotice(msg);
+      else setNotice(msg);
     } catch (err: any) {
-      setError(err?.message ?? 'Không thể tạo nhiệm vụ rà soát.');
+      const msg = err?.message ?? 'Không thể tạo nhiệm vụ rà soát.';
+      if (fromDetailModal) setDetailError(msg);
+      else setError(msg);
     } finally {
       setBusy(false);
     }
@@ -551,7 +567,8 @@ export default function MinesPage() {
   const handleSaveMineralType = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError(null);
+    setCatalogError(null);
+    setCatalogNotice(null);
     try {
       if (editingTypeId) {
         const res = await apiFetch<{ name: string; syncedCount?: number }>(
@@ -569,7 +586,7 @@ export default function MinesPage() {
             }),
           },
         );
-        setNotice(
+        setCatalogNotice(
           `Đã cập nhật loại khoáng sản "${res.name}"${res.syncedCount ? ` (đồng bộ ${res.syncedCount} mỏ)` : ''}.`,
         );
       } else {
@@ -584,12 +601,12 @@ export default function MinesPage() {
             description: typeForm.description || null,
           }),
         });
-        setNotice(`Đã thêm loại khoáng sản mới "${res.name}".`);
+        setCatalogNotice(`Đã thêm loại khoáng sản mới "${res.name}".`);
       }
       resetTypeForm();
       await load();
     } catch (err: any) {
-      setError(err?.message ?? 'Không thể lưu loại khoáng sản.');
+      setCatalogError(err?.message ?? 'Không thể lưu loại khoáng sản.');
     } finally {
       setBusy(false);
     }
@@ -597,20 +614,21 @@ export default function MinesPage() {
 
   const handleToggleTypeActive = async (t: MineralTypeItem) => {
     setBusy(true);
-    setError(null);
+    setCatalogError(null);
+    setCatalogNotice(null);
     try {
       await apiFetch(`/mines/mineral-types/${t.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ isActive: !t.isActive }),
       });
-      setNotice(
+      setCatalogNotice(
         t.isActive
           ? `Đã tạm ẩn loại "${t.name}" khỏi danh sách chọn mới.`
           : `Đã kích hoạt lại loại khoáng sản "${t.name}".`,
       );
       await load();
     } catch (err: any) {
-      setError(err?.message ?? 'Không thể cập nhật trạng thái loại khoáng sản.');
+      setCatalogError(err?.message ?? 'Không thể cập nhật trạng thái loại khoáng sản.');
     } finally {
       setBusy(false);
     }
@@ -623,15 +641,16 @@ export default function MinesPage() {
         : `Xóa vĩnh viễn loại khoáng sản "${t.name}" khỏi danh mục?`;
     if (!window.confirm(confirmMsg)) return;
     setBusy(true);
-    setError(null);
+    setCatalogError(null);
+    setCatalogNotice(null);
     try {
       const res = await apiFetch<{ message: string }>(`/mines/mineral-types/${t.id}`, {
         method: 'DELETE',
       });
-      setNotice(res.message);
+      setCatalogNotice(res.message);
       await load();
     } catch (err: any) {
-      setError(err?.message ?? 'Không thể xóa loại khoáng sản.');
+      setCatalogError(err?.message ?? 'Không thể xóa loại khoáng sản.');
     } finally {
       setBusy(false);
     }
@@ -1729,7 +1748,11 @@ export default function MinesPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setCatalogOpen(false)}
+                onClick={() => {
+                  setCatalogError(null);
+                  setCatalogNotice(null);
+                  setCatalogOpen(false);
+                }}
                 className="p-1.5 rounded-xl border cursor-pointer"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
@@ -1738,6 +1761,25 @@ export default function MinesPage() {
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4">
+              {catalogError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl text-sm bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/40 flex items-start justify-between gap-2"
+                >
+                  <span className="font-medium break-words">{catalogError}</span>
+                  <button type="button" onClick={() => setCatalogError(null)} className="cursor-pointer shrink-0">
+                    <IconX size={15} />
+                  </button>
+                </div>
+              )}
+              {catalogNotice && (
+                <div className="p-3 rounded-xl text-sm bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-start justify-between gap-2">
+                  <span className="break-words">{catalogNotice}</span>
+                  <button type="button" onClick={() => setCatalogNotice(null)} className="cursor-pointer shrink-0">
+                    <IconX size={15} />
+                  </button>
+                </div>
+              )}
               {data?.permissions.canEdit && (
                 <form
                   onSubmit={handleSaveMineralType}
@@ -2045,7 +2087,10 @@ export default function MinesPage() {
               </h2>
               <button
                 type="button"
-                onClick={() => setEditingMine(null)}
+                onClick={() => {
+                  setMineModalError(null);
+                  setEditingMine(null);
+                }}
                 className="p-1.5 rounded-xl border cursor-pointer"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
@@ -2054,6 +2099,17 @@ export default function MinesPage() {
             </div>
 
             <form onSubmit={handleSaveMine} className="p-5 overflow-y-auto space-y-5">
+              {mineModalError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl text-sm bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/40 flex items-start justify-between gap-2"
+                >
+                  <span className="font-medium break-words">{mineModalError}</span>
+                  <button type="button" onClick={() => setMineModalError(null)} className="cursor-pointer shrink-0">
+                    <IconX size={15} />
+                  </button>
+                </div>
+              )}
               {/* Section 1: Phân loại & Chủ đầu tư */}
               <div className="space-y-3">
                 <h3 className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
@@ -2456,13 +2512,25 @@ export default function MinesPage() {
                 </div>
               </div>
 
+              {mineModalError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl text-sm bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/40 font-medium break-words"
+                >
+                  {mineModalError}
+                </div>
+              )}
+
               <div
                 className="pt-4 border-t flex items-center justify-end gap-2"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
                 <button
                   type="button"
-                  onClick={() => setEditingMine(null)}
+                  onClick={() => {
+                    setMineModalError(null);
+                    setEditingMine(null);
+                  }}
                   className="px-4 py-2 rounded-xl border text-sm font-medium cursor-pointer"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
@@ -2506,7 +2574,11 @@ export default function MinesPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setHistoryMine(null)}
+                onClick={() => {
+                  setDetailError(null);
+                  setDetailNotice(null);
+                  setHistoryMine(null);
+                }}
                 className="p-1.5 rounded-xl border cursor-pointer"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
@@ -2515,6 +2587,25 @@ export default function MinesPage() {
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4">
+              {detailError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl text-sm bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/40 flex items-start justify-between gap-2"
+                >
+                  <span className="font-medium break-words">{detailError}</span>
+                  <button type="button" onClick={() => setDetailError(null)} className="cursor-pointer shrink-0">
+                    <IconX size={15} />
+                  </button>
+                </div>
+              )}
+              {detailNotice && (
+                <div className="p-3 rounded-xl text-sm bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex items-start justify-between gap-2">
+                  <span className="break-words">{detailNotice}</span>
+                  <button type="button" onClick={() => setDetailNotice(null)} className="cursor-pointer shrink-0">
+                    <IconX size={15} />
+                  </button>
+                </div>
+              )}
               <div
                 className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-xl border text-sm"
                 style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
@@ -2579,7 +2670,7 @@ export default function MinesPage() {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => handleCreateReviewTask(historyMine)}
+                    onClick={() => handleCreateReviewTask(historyMine, true)}
                     className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 cursor-pointer"
                   >
                     + Tạo nhanh nhiệm vụ rà soát gia hạn / đóng cửa mỏ

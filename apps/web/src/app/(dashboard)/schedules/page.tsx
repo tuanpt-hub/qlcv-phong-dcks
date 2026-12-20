@@ -78,6 +78,7 @@ export default function SchedulesPage() {
   const [selectedDay, setSelectedDay] = useState<number>(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Slot editor modal state
   const [editing, setEditing] = useState<{
@@ -119,7 +120,7 @@ export default function SchedulesPage() {
       (userId === user.id && data.canEditOwn) || data.canApprove;
     if (!allowed) return;
     const existing = findSlot(userId, dayOfWeek, slot);
-    setError(null);
+    setModalError(null);
     setEditing({
       userId,
       userName,
@@ -136,7 +137,7 @@ export default function SchedulesPage() {
     e.preventDefault();
     if (!editing || !data) return;
     setBusy(true);
-    setError(null);
+    setModalError(null);
     try {
       await apiFetch('/schedules/slot', {
         method: 'PUT',
@@ -150,10 +151,11 @@ export default function SchedulesPage() {
           taskId: editing.taskId || null,
         }),
       });
+      setModalError(null);
       setEditing(null);
       await load(data.weekStartDate);
     } catch (err: any) {
-      setError(err?.message ?? 'Không thể lưu lịch công tác.');
+      setModalError(err?.message ?? 'Không thể lưu lịch công tác.');
     } finally {
       setBusy(false);
     }
@@ -526,12 +528,31 @@ export default function SchedulesPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setEditing(null)}
+                onClick={() => {
+                  setModalError(null);
+                  setEditing(null);
+                }}
                 className="p-1.5 rounded-lg cursor-pointer"
               >
                 <IconX size={18} />
               </button>
             </div>
+
+            {modalError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 text-sm flex items-start justify-between gap-2"
+              >
+                <span className="font-medium break-words">{modalError}</span>
+                <button
+                  type="button"
+                  onClick={() => setModalError(null)}
+                  className="p-0.5 cursor-pointer shrink-0"
+                >
+                  <IconX size={15} />
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleSaveSlot} className="space-y-3">
               <div>

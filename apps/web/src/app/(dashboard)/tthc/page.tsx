@@ -68,6 +68,7 @@ export default function TthcPage() {
   const [pauseModalTask, setPauseModalTask] = useState<TthcTaskItem | null>(null);
   const [pauseDocNo, setPauseDocNo] = useState('');
   const [pauseReason, setPauseReason] = useState('');
+  const [pauseModalError, setPauseModalError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const qs = procedureId ? `?procedureId=${procedureId}` : '';
@@ -99,18 +100,19 @@ export default function TthcPage() {
     e.preventDefault();
     if (!pauseModalTask) return;
     setBusyId(pauseModalTask.id);
-    setError(null);
+    setPauseModalError(null);
     try {
       await apiFetch(`/tthc/tasks/${pauseModalTask.id}/pause`, {
         method: 'POST',
         body: JSON.stringify({ docNo: pauseDocNo, reason: pauseReason }),
       });
+      setPauseModalError(null);
       setPauseModalTask(null);
       setPauseDocNo('');
       setPauseReason('');
       await load();
     } catch (err: any) {
-      setError(err?.message ?? 'Không thể tạm dừng đồng hồ.');
+      setPauseModalError(err?.message ?? 'Không thể tạm dừng đồng hồ.');
     } finally {
       setBusyId(null);
     }
@@ -425,7 +427,10 @@ export default function TthcPage() {
               </h3>
               <button
                 type="button"
-                onClick={() => setPauseModalTask(null)}
+                onClick={() => {
+                  setPauseModalError(null);
+                  setPauseModalTask(null);
+                }}
                 className="p-1 cursor-pointer"
               >
                 <IconX size={18} />
@@ -434,6 +439,21 @@ export default function TthcPage() {
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
               Khi tạm dừng, hồ sơ sẽ không bị tính quá hạn. Khi tiếp tục, hệ thống tự động cộng lùi hạn cuối đúng bằng số ngày làm việc đã tạm dừng (trừ T7, CN &amp; lễ).
             </p>
+            {pauseModalError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 text-sm flex items-start justify-between gap-2"
+              >
+                <span className="font-medium break-words">{pauseModalError}</span>
+                <button
+                  type="button"
+                  onClick={() => setPauseModalError(null)}
+                  className="p-0.5 cursor-pointer shrink-0"
+                >
+                  <IconX size={15} />
+                </button>
+              </div>
+            )}
             <form onSubmit={handlePause} className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold mb-1">
