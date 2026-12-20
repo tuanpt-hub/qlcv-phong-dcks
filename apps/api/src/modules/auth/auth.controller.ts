@@ -33,7 +33,10 @@ export class AuthController {
 
   @Get('demo-accounts')
   async demoAccounts() {
-    if (process.env.NODE_ENV === 'production') {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      process.env.SHOW_DEMO_ACCOUNTS !== 'true'
+    ) {
       return [];
     }
     return this.authService.getDemoAccounts();

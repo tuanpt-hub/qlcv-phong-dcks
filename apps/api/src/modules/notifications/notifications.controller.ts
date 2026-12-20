@@ -1,11 +1,13 @@
 import {
   Controller,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
   Query,
   Req,
+  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -18,12 +20,25 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { NotificationsService } from './notifications.service';
 
 @ApiTags('Notifications & Reminder Scheduler (M10)')
-@ApiBearerAuth()
 @Controller('notifications')
-@UseGuards(JwtAuthGuard)
 export class NotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
+  /**
+   * Vercel Cron endpoint (runs daily at 16:30 Vietnam time / 09:30 UTC).
+   * Secured via Authorization: Bearer <CRON_SECRET>.
+   */
+  @Get('cron-sweep')
+  async cronSweep(@Headers('authorization') authHeader?: string) {
+    const expected = process.env.CRON_SECRET;
+    if (!expected || authHeader !== `Bearer ${expected}`) {
+      throw new UnauthorizedException('Invalid Vercel Cron secret.');
+    }
+    return this.notificationsService.executeReminderSweep();
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
   @Get()
   async list(
     @CurrentUser() user: AuthenticatedUser,
@@ -35,6 +50,8 @@ export class NotificationsController {
     );
   }
 
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
   @Patch(':id/read')
   async markRead(
     @CurrentUser() user: AuthenticatedUser,
@@ -43,11 +60,15 @@ export class NotificationsController {
     return this.notificationsService.markRead(user, id);
   }
 
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
   @Post('read-all')
   async markAllRead(@CurrentUser() user: AuthenticatedUser) {
     return this.notificationsService.markAllRead(user);
   }
 
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
   @Get('outbox')
   async listOutbox(
     @CurrentUser() user: AuthenticatedUser,
@@ -56,6 +77,8 @@ export class NotificationsController {
     return this.notificationsService.listOutbox(user, req.ip);
   }
 
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
   @Post('run-sweep')
   async runSweep(
     @CurrentUser() user: AuthenticatedUser,

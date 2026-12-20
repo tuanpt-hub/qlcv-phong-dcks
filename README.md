@@ -2,6 +2,7 @@
 
 **Đơn vị:** Phòng Địa chất và Khoáng sản – Sở Công Thương tỉnh Thanh Hóa  
 **Tài liệu yêu cầu chính thức:** [`docs/PRD_v2_QLCV_Phong_DCKS.md`](./docs/PRD_v2_QLCV_Phong_DCKS.md)  
+**Hướng dẫn triển khai Go-Live (Supabase + Vercel):** [`docs/DEPLOY_SUPABASE_VERCEL.md`](./docs/DEPLOY_SUPABASE_VERCEL.md)  
 **Bản Prototype UI/UX đã nghiệm thu:** https://tuanpt-hub.github.io/qlcv-phong-dcks-prototype/
 
 ## Kiến trúc Monorepo (100% TypeScript)

@@ -43,11 +43,23 @@ export default function LoginPage() {
     }
   };
 
+  const hasDemo = demoAccounts.length > 0;
+
   return (
     <div className="min-h-screen flex flex-col justify-center items-center px-4 py-8">
-      <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      <div
+        className={`w-full ${
+          hasDemo
+            ? 'max-w-4xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch'
+            : 'max-w-md'
+        }`}
+      >
         {/* Login Card */}
-        <div className="lg:col-span-6 surface-card rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-between">
+        <div
+          className={`${
+            hasDemo ? 'lg:col-span-6' : 'w-full'
+          } surface-card rounded-2xl p-6 sm:p-8 shadow-sm flex flex-col justify-between`}
+        >
           <div>
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-3">
@@ -157,63 +169,65 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Quick-Test Accounts Panel (Dev / UAT) */}
-        <div className="lg:col-span-6 surface-card rounded-2xl p-6 shadow-sm flex flex-col">
-          <h3 className="text-sm font-bold mb-1">
-            Tài khoản kiểm thử theo Quy chế 12/2026 (Mật khẩu: Dcks@2026)
-          </h3>
-          <p className="text-xs mb-3" style={{ color: 'var(--text-muted)' }}>
-            Bấm vào 1 cán bộ để điền nhanh tài khoản và kiểm tra phạm vi dữ liệu từng vai trò.
-          </p>
-          <div className="space-y-1.5 overflow-y-auto max-h-[380px] pr-1">
-            {demoAccounts.map((acc) => {
-              const roleTag =
-                acc.systemRole === 'CV' && acc.ledTeams.length > 0
-                  ? 'CV / Tổ trưởng'
-                  : acc.officialTitle;
-              const selected = username === acc.username;
-              return (
-                <button
-                  key={acc.username}
-                  type="button"
-                  onClick={() => {
-                    setUsername(acc.username);
-                    setPassword('Dcks@2026');
-                    setError(null);
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-xl border transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: selected
-                      ? 'var(--accent-soft)'
-                      : 'var(--bg-subtle)',
-                    borderColor: selected
-                      ? 'var(--accent)'
-                      : 'var(--border-subtle)',
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-sm">{acc.fullName}</span>
-                    <span
-                      className="text-xs px-2 py-0.5 rounded-md font-medium whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      {roleTag}
-                    </span>
-                  </div>
-                  <div
-                    className="text-xs mt-0.5"
-                    style={{ color: 'var(--text-muted)' }}
+        {/* Quick-Test Accounts Panel (Shown only when SHOW_DEMO_ACCOUNTS=true / dev) */}
+        {hasDemo && (
+          <div className="lg:col-span-6 surface-card rounded-2xl p-6 shadow-sm flex flex-col">
+            <h3 className="text-sm font-bold mb-1">
+              Tài khoản kiểm thử theo Quy chế 12/2026 (Mật khẩu: Dcks@2026)
+            </h3>
+            <p className="text-xs mb-3" style={{ color: 'var(--text-muted)' }}>
+              Bấm vào 1 cán bộ để điền nhanh tài khoản và kiểm tra phạm vi dữ liệu từng vai trò.
+            </p>
+            <div className="space-y-1.5 overflow-y-auto max-h-[380px] pr-1">
+              {demoAccounts.map((acc) => {
+                const roleTag =
+                  acc.systemRole === 'CV' && acc.ledTeams.length > 0
+                    ? 'CV / Tổ trưởng'
+                    : acc.officialTitle;
+                const selected = username === acc.username;
+                return (
+                  <button
+                    key={acc.username}
+                    type="button"
+                    onClick={() => {
+                      setUsername(acc.username);
+                      setPassword('Dcks@2026');
+                      setError(null);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded-xl border transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: selected
+                        ? 'var(--accent-soft)'
+                        : 'var(--bg-subtle)',
+                      borderColor: selected
+                        ? 'var(--accent)'
+                        : 'var(--border-subtle)',
+                    }}
                   >
-                    @{acc.username} · {acc.areaSummary}
-                  </div>
-                </button>
-              );
-            })}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm">{acc.fullName}</span>
+                      <span
+                        className="text-xs px-2 py-0.5 rounded-md font-medium whitespace-nowrap"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {roleTag}
+                      </span>
+                    </div>
+                    <div
+                      className="text-xs mt-0.5"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      @{acc.username} · {acc.areaSummary}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

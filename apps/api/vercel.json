@@ -1,0 +1,26 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "regions": ["sin1"],
+  "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
+  "buildCommand": "cd ../.. && pnpm --filter @qlcv/shared build && pnpm --filter @qlcv/api prisma:generate && pnpm --filter @qlcv/api build",
+  "functions": {
+    "api/index.js": {
+      "runtime": "@vercel/node@5.3.0",
+      "maxDuration": 30,
+      "includeFiles": "dist/**"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/index.js"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/notifications/cron-sweep",
+      "schedule": "30 9 * * *"
+    }
+  ]
+}

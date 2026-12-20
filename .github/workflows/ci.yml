@@ -47,6 +47,7 @@ jobs:
       - name: Prisma generate, push & seed
         env:
           DATABASE_URL: postgresql://qlcv:qlcv_dev_password@localhost:5432/qlcv_dcks?schema=public
+          DIRECT_URL: postgresql://qlcv:qlcv_dev_password@localhost:5432/qlcv_dcks?schema=public
         run: |
           pnpm db:generate
           pnpm db:push
@@ -55,7 +56,9 @@ jobs:
       - name: Build & E2E test @qlcv/api
         env:
           DATABASE_URL: postgresql://qlcv:qlcv_dev_password@localhost:5432/qlcv_dcks?schema=public
+          DIRECT_URL: postgresql://qlcv:qlcv_dev_password@localhost:5432/qlcv_dcks?schema=public
           JWT_SECRET: ci-test-secret-min-32-chars-qlcv-dcks-2026
+          CRON_SECRET: ci-test-cron-secret
         run: |
           pnpm build:api
           pnpm test:api
