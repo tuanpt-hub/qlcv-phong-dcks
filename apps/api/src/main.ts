@@ -19,7 +19,7 @@ async function bootstrap() {
   const swaggerConfig = new DocumentBuilder()
     .setTitle('QLCV Phòng Địa chất và Khoáng sản – API')
     .setDescription(
-      'Backend NestJS + PostgreSQL (PRD v2.0 – Sprint 1: M01 Auth/RBAC/Audit, M02 Core Tasks & Workflow, M03 Views/Quick Update/Excel)',
+      'Backend NestJS + PostgreSQL (PRD v2.0 – Sprint 1 & 2: M01 Auth/RBAC/Audit, M02 Core Tasks & Workflow, M03 Views/Quick Update/Excel, M04 eOffice 4-Step Import, M05 Weekly Schedule, M06 Delegation Điều 5.7)',
     )
     .setVersion('2.0.0')
     .addBearerAuth()

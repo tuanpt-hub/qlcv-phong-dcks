@@ -18,8 +18,13 @@
 - [x] **M03 – Bảng điều hành, Danh sách 7 trạng thái, Việc của tôi, Cập nhật nhanh 16h30 & Xuất Excel:** Bộ lọc 1-click đủ 7 trạng thái + thanh lọc chuyên viên thu gọn Icon-Rail, tách việc phối hợp đã xong, cập nhật nhanh 3 màu Xanh/Vàng/Đỏ, xuất tệp `.xlsx` giữ nguyên 7 màu dòng + AutoFilter + sheet tổng hợp.
 - [x] **Kiểm thử tự động nghiệm thu:** 7/7 unit test `@qlcv/shared` + 7/7 E2E API test trên PostgreSQL thật (`TC-RBAC-01..05`, `TC-FLOW-01..02`, `TC-QU-01`, xuất Excel).
 
+### Sprint 2 — Hoàn thành (`M04`, `M05`, `M06`)
+- [x] **M04 – Nhập nhiệm vụ tự động từ eOffice (4 bước):** Upload `.xlsx`/`.csv` + tải tệp mẫu thử, lưu/áp mẫu đối chiếu cột (`eoffice_column_mappings`), phát hiện trùng số văn bản, tự điền hạn `+07 ngày lịch` cho dòng thiếu hạn (Điều 10.2), gợi ý Chủ trì theo địa bàn Phụ lục II & lịch sử, tạo hàng loạt cấp mã `NV-xxxx` nguồn `EOFFICE`.
+- [x] **M05 – Lịch công tác tuần đủ 7 ngày (T2–CN):** Bảng Sáng/Chiều đủ 7 ngày (PC) & chọn từng ngày T2–CN (Mobile/Tablet), khai báo *"Không có lịch"*, cảnh báo nghỉ phép khi có việc sắp hạn, TP/UQ duyệt lịch tuần, tự gắn nhãn **`MỚI`** & báo Trưởng phòng khi sửa sau duyệt (Điều 13.1), chế độ in/PDF niêm yết.
+- [x] **M06 – Ủy quyền điều hành có thời hạn (Điều 5.7):** Chỉ Trưởng phòng được thiết lập/hủy; khóa cứng chỉ ủy quyền cho Phó Trưởng phòng; phân quyền chi tiết 4 nhóm; gắn nhãn `on_behalf_of_tp`; chặn cứng ủy quyền tiếp và thu hồi hiệu lực ngay lập tức trên mọi API.
+- [x] **Kiểm thử tự động:** 7/7 unit test `@qlcv/shared` + **10/10 E2E API test trên PostgreSQL 16** (Sprint 1 + Sprint 2).
+
 ### Các Sprint tiếp theo
-- [ ] **Sprint 2 (`M04`, `M05`, `M06`):** Nhập nhiệm vụ eOffice 4 bước, Lịch công tác tuần đủ 7 ngày (hạn 16h30 Thứ Sáu), Quản lý Ủy quyền điều hành (Điều 5.7).
 - [ ] **Sprint 3 (`M07`, `M08`):** Động cơ quy trình TTHC & Tạm dừng đồng hồ tự lùi hạn ngày làm việc, Quản lý Tổ công tác (8 chế độ xem + CRUD Tổ).
 - [ ] **Sprint 4 (`M09`, `M10`):** CSDL Mỏ khoáng sản dùng chung, Báo cáo đánh giá cuối năm (chỉ 3 chức danh chính thức), Cron nhắc việc tự động (App / Email / Zalo ZBS).
 

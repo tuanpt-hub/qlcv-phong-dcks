@@ -7,14 +7,17 @@ import { canDo } from '@qlcv/shared';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 import {
+  IconCalendar,
   IconClockZap,
   IconDashboard,
+  IconKey,
   IconList,
   IconLogout,
   IconMoon,
   IconShield,
   IconSidebarToggle,
   IconSun,
+  IconUpload,
   IconUserCheck,
 } from './Icons';
 
@@ -60,6 +63,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const canAudit = canDo(user, 'admin_system').allowed;
+  const canImportEoffice = canDo(user, 'import_eoffice').allowed;
+  const canSeeDelegations =
+    user.systemRole === 'TP' ||
+    user.systemRole === 'PP' ||
+    user.systemRole === 'LDS' ||
+    user.systemRole === 'ADMIN';
 
   const navItems = [
     { href: '/', label: 'Bảng điều hành', icon: IconDashboard },
@@ -69,6 +78,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           { href: '/my-tasks', label: 'Việc của tôi', icon: IconUserCheck },
           { href: '/quick-update', label: 'Cập nhật nhanh 16h30', icon: IconClockZap },
         ]
+      : []),
+    ...(canImportEoffice
+      ? [{ href: '/eoffice-import', label: 'Nhập từ eOffice', icon: IconUpload }]
+      : []),
+    { href: '/schedules', label: 'Lịch công tác tuần', icon: IconCalendar },
+    ...(canSeeDelegations
+      ? [{ href: '/delegations', label: 'Ủy quyền điều hành', icon: IconKey }]
       : []),
     ...(canAudit
       ? [{ href: '/audit', label: 'Nhật ký hệ thống', icon: IconShield }]

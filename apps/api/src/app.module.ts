@@ -3,6 +3,9 @@ import { ConfigModule } from '@nestjs/config';
 import { PrismaModule } from './common/prisma/prisma.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { DelegationsModule } from './modules/delegations/delegations.module';
+import { EofficeModule } from './modules/eoffice/eoffice.module';
+import { SchedulesModule } from './modules/schedules/schedules.module';
 import { TasksModule } from './modules/tasks/tasks.module';
 import { TeamsModule } from './modules/teams/teams.module';
 import { UsersModule } from './modules/users/users.module';
@@ -30,6 +33,9 @@ class HealthController {
     TeamsModule,
     TasksModule,
     ViewsModule,
+    EofficeModule,
+    SchedulesModule,
+    DelegationsModule,
   ],
   controllers: [HealthController],
 })

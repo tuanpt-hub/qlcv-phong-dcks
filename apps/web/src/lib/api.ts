@@ -188,3 +188,47 @@ export async function downloadExcelExport(queryString: string): Promise<void> {
   a.remove();
   window.URL.revokeObjectURL(url);
 }
+
+export async function uploadEofficeFile<T>(file: File): Promise<T> {
+  const token = getStoredToken();
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch(`${API_BASE}/eoffice/parse`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: form,
+  });
+  if (!res.ok) {
+    let payload: any = {};
+    try {
+      payload = await res.json();
+    } catch {
+      // ignore
+    }
+    throw new ApiError(
+      payload?.message ?? `Không thể đọc tệp eOffice (HTTP ${res.status})`,
+      res.status,
+      payload?.regulationRef,
+    );
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function downloadEofficeSample(): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE}/eoffice/sample.xlsx`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    throw new ApiError('Không thể tải tệp mẫu eOffice.', res.status);
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'Mau_eOffice_Phong_DCKS.xlsx';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
