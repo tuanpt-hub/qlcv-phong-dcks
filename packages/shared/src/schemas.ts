@@ -267,4 +267,27 @@ export const UpdateTeamSchema = z.object({
 });
 export type UpdateTeamInput = z.infer<typeof UpdateTeamSchema>;
 
+// ========================
+// SPRINT 4: M09 Mines Database
+// ========================
+export const UpsertMineSchema = z.object({
+  name: z.string().trim().min(2, 'Nhập tên mỏ khoáng sản').max(255),
+  mineralType: z.string().trim().min(2, 'Nhập loại khoáng sản').max(120),
+  commune: z.string().trim().min(2, 'Nhập xã/phường, địa bàn').max(200),
+  areaHa: z.number().nonnegative().optional().nullable(),
+  coordsVn2000: z.string().trim().max(500).optional().nullable(),
+  companyName: z.string().trim().max(255).optional().nullable(),
+  licenseNo: z.string().trim().max(120).optional().nullable(),
+  issuer: z.string().trim().max(150).optional().nullable(),
+  issueDate: z.string().optional().nullable(),
+  expiryDate: z.string().optional().nullable(),
+  reserveTotal: z.string().trim().max(120).optional().nullable(),
+  reserveRemaining: z.string().trim().max(120).optional().nullable(),
+  capacityYear: z.string().trim().max(120).optional().nullable(),
+  grantMethod: z.string().trim().max(120).optional().nullable(),
+  status: z.string().trim().max(60).default('DANG_HOAT_DONG'),
+  ownerId: z.string().uuid().optional().nullable(),
+});
+export type UpsertMineInput = z.infer<typeof UpsertMineSchema>;
+
 

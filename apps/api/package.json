@@ -24,6 +24,7 @@
     "@prisma/client": "^6.4.1",
     "@qlcv/shared": "workspace:*",
     "bcryptjs": "^2.4.3",
+    "docx": "^9.1.1",
     "exceljs": "^4.4.0",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",

@@ -232,3 +232,25 @@ export async function downloadEofficeSample(): Promise<void> {
   a.remove();
   window.URL.revokeObjectURL(url);
 }
+
+export async function downloadBinaryFile(
+  path: string,
+  filename: string,
+): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    throw new ApiError(`Không thể tải tệp (${res.status}).`, res.status);
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}

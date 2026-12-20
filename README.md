@@ -29,8 +29,12 @@
 - [x] **M08 – Quản lý Tổ công tác (Phụ lục III & Điều 7):** Tạo Tổ mới (TP), chỉnh sửa thông tin/thành viên/tiến độ/mốc (TP & đúng Tổ trưởng; khóa cứng chỉ TP được đổi Tổ trưởng), giao việc khóa phạm vi thành viên Tổ và đủ **8 chế độ xem** (*Theo tuần, Gantt & Mốc, Chờ TT duyệt, Danh sách, Kanban, Dòng hoạt động, Lịch tuần Tổ, Thành viên*).
 - [x] **Kiểm thử tự động:** **8/8** unit test `@qlcv/shared` + **12/12** E2E API test trên PostgreSQL 16 (Sprint 1 + 2 + 3).
 
-### Sprint cuối cùng
-- [ ] **Sprint 4 (`M09`, `M10`):** CSDL Mỏ khoáng sản dùng chung, Báo cáo đánh giá cuối năm (chỉ 3 chức danh chính thức), Cron nhắc việc tự động (App / Email / Zalo ZBS).
+### Sprint 4 — Hoàn thành (`M09`, `M10`) — Đủ 10/10 Module PRD v2.0
+- [x] **M09 – CSDL Mỏ khoáng sản dùng chung & Báo cáo đánh giá cuối năm:**
+  - CSDL mỏ gắn địa bàn Phụ lục II, ghi vết lịch sử thay đổi `cũ → mới` & tự báo Trưởng phòng (Điều 14.2), cảnh báo giấy phép hết hạn ≤ 6 tháng + tạo nhanh nhiệm vụ rà soát `NV-xxxx`, hoàn tác/xóa mềm khóa cứng chỉ Trưởng phòng, xuất Excel `.xlsx`.
+  - Báo cáo kỳ & đánh giá cuối năm phân quyền theo phạm vi vai trò, **chỉ hiển thị đúng 03 chức danh chính thức** (*Trưởng phòng, Phó trưởng phòng, Chuyên viên*, không hiện *Tổ trưởng*), xuất trực tiếp **Excel (`.xlsx`)** và **Word (`.docx`)**.
+- [x] **M10 – Trung tâm Thông báo & Bộ lập lịch nhắc việc tự động:** Chuông thông báo trực tiếp trên Header, quét tự động đủ các quy tắc nhắc hạn/quá hạn/quá 24h duyệt (Đ10.3)/cập nhật 16h30 (Đ12.1)/TTHC 02 ngày (Đ10.1)/tạm dừng > 30 ngày/GP mỏ ≤ 6 tháng; tôn trọng giờ im lặng `21h00–06h30` và sẵn sàng hàng đợi Email SMTP & Zalo OA ZBS (không đưa nội dung hồ sơ mật vào tin Zalo).
+- [x] **Kiểm thử tự động toàn diện:** **8/8** unit test `@qlcv/shared` + **15/15** E2E API test trên PostgreSQL 16 (Sprint 1 + 2 + 3 + 4).
 
 ## Hướng dẫn chạy cục bộ (Local Development)
 

@@ -646,6 +646,137 @@ async function main() {
     }
   }
 
+  // 6. Realistic Shared Mines Database (Phụ lục II địa bàn)
+  const existingMineCount = await prisma.mine.count();
+  if (existingMineCount === 0) {
+    const now = new Date();
+    const minesSeed = [
+      {
+        name: 'Mỏ đất san lấp xã Trường Lâm',
+        mineralType: 'Đất làm vật liệu san lấp',
+        commune: 'Xã Trường Lâm, thị xã Nghi Sơn',
+        areaHa: 12.5,
+        coordsVn2000: 'X: 2145210, Y: 578420',
+        companyName: 'Công ty TNHH Khoáng sản Lam Sơn',
+        licenseNo: '142/GP-UBND',
+        issuer: 'UBND tỉnh Thanh Hóa',
+        issueDate: addDays(now, -1650),
+        expiryDate: addDays(now, 95), // <= 6 months warning!
+        reserveTotal: '1.200.000 m3',
+        reserveRemaining: '240.000 m3',
+        capacityYear: '250.000 m3/năm',
+        grantMethod: 'Đấu giá quyền KTKS',
+        status: 'DANG_HOAT_DONG',
+        owner: 'ndchung',
+      },
+      {
+        name: 'Mỏ đá vôi làm VLXD thông thường Cẩm Vân',
+        mineralType: 'Đá vôi làm VLXD thông thường',
+        commune: 'Xã Cẩm Vân, huyện Cẩm Thủy',
+        areaHa: 18.2,
+        coordsVn2000: 'X: 2231400, Y: 549110',
+        companyName: 'Công ty CP Đá xây dựng Cẩm Thủy',
+        licenseNo: '218/GP-UBND',
+        issuer: 'UBND tỉnh Thanh Hóa',
+        issueDate: addDays(now, -2200),
+        expiryDate: addDays(now, 140), // <= 6 months warning!
+        reserveTotal: '3.500.000 m3',
+        reserveRemaining: '620.000 m3',
+        capacityYear: '180.000 m3/năm',
+        grantMethod: 'Không đấu giá',
+        status: 'TAM_DUNG_KT',
+        owner: 'dxanh',
+      },
+      {
+        name: 'Mỏ cát số 14 sông Mã – Hoằng Kim',
+        mineralType: 'Cát xây dựng',
+        commune: 'Xã Hoằng Kim, huyện Hoằng Hóa',
+        areaHa: 9.8,
+        coordsVn2000: 'X: 2198300, Y: 584900',
+        companyName: 'Công ty TNHH VLXD Sông Mã',
+        licenseNo: '89/GP-UBND',
+        issuer: 'UBND tỉnh Thanh Hóa',
+        issueDate: addDays(now, -900),
+        expiryDate: addDays(now, 620),
+        reserveTotal: '850.000 m3',
+        reserveRemaining: '510.000 m3',
+        capacityYear: '120.000 m3/năm',
+        grantMethod: 'Đấu giá quyền KTKS',
+        status: 'DANG_HOAT_DONG',
+        owner: 'htthuy',
+      },
+      {
+        name: 'Mỏ đất san lấp khu vực Bãi Trành – Như Xuân',
+        mineralType: 'Đất làm vật liệu san lấp',
+        commune: 'Xã Bãi Trành, huyện Như Xuân',
+        areaHa: 15.0,
+        coordsVn2000: 'X: 2168120, Y: 545200',
+        companyName: 'Công ty TNHH Xây dựng Miền Tây',
+        licenseNo: '305/GP-UBND',
+        issuer: 'UBND tỉnh Thanh Hóa',
+        issueDate: addDays(now, -400),
+        expiryDate: addDays(now, 1050),
+        reserveTotal: '1.800.000 m3',
+        reserveRemaining: '1.450.000 m3',
+        capacityYear: '300.000 m3/năm',
+        grantMethod: 'Đấu giá quyền KTKS',
+        status: 'DANG_HOAT_DONG',
+        owner: 'nvtinh',
+      },
+      {
+        name: 'Mỏ đá vôi ốp lát Vĩnh Minh – Vĩnh Lộc',
+        mineralType: 'Đá ốp lát',
+        commune: 'Xã Minh Tân, huyện Vĩnh Lộc',
+        areaHa: 7.4,
+        coordsVn2000: 'X: 2219800, Y: 569300',
+        companyName: 'Công ty CP Khoáng sản Vĩnh Lộc',
+        licenseNo: '112/GP-UBND',
+        issuer: 'UBND tỉnh Thanh Hóa',
+        issueDate: addDays(now, -1100),
+        expiryDate: addDays(now, 780),
+        reserveTotal: '420.000 m3',
+        reserveRemaining: '260.000 m3',
+        capacityYear: '45.000 m3/năm',
+        grantMethod: 'Không đấu giá',
+        status: 'DANG_HOAT_DONG',
+        owner: 'lqchanh',
+      },
+    ];
+
+    for (const m of minesSeed) {
+      await prisma.mine.create({
+        data: {
+          name: m.name,
+          mineralType: m.mineralType,
+          commune: m.commune,
+          areaHa: m.areaHa,
+          coordsVn2000: m.coordsVn2000,
+          companyName: m.companyName,
+          licenseNo: m.licenseNo,
+          issuer: m.issuer,
+          issueDate: m.issueDate,
+          expiryDate: m.expiryDate,
+          reserveTotal: m.reserveTotal,
+          reserveRemaining: m.reserveRemaining,
+          capacityYear: m.capacityYear,
+          grantMethod: m.grantMethod,
+          status: m.status,
+          ownerId: userByUsername[m.owner].id,
+          updatedById: userByUsername['nvthanh'].id,
+          history: [
+            {
+              at: now.toISOString(),
+              actorId: userByUsername['nvthanh'].id,
+              actorName: 'Nguyễn Văn Thành',
+              action: 'CREATE',
+              summary: 'Khởi tạo hồ sơ mỏ từ danh mục quản lý địa bàn Phụ lục II',
+            },
+          ],
+        },
+      });
+    }
+  }
+
   console.log('Seed completed cleanly! Default password for all 13 accounts: Dcks@2026');
 }
 

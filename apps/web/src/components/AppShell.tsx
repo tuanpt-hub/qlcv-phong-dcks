@@ -4,9 +4,12 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { canDo } from '@qlcv/shared';
+import { apiFetch } from '@/lib/api';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 import {
+  IconBarChart,
+  IconBell,
   IconCalendar,
   IconClockZap,
   IconDashboard,
@@ -14,6 +17,7 @@ import {
   IconLayers,
   IconList,
   IconLogout,
+  IconMapPin,
   IconMoon,
   IconShield,
   IconSidebarToggle,
@@ -39,6 +43,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   // PRD Section 5: Tablet (768-1199px) defaults to Icon-Rail to maximize horizontal data space
   useEffect(() => {
@@ -55,6 +60,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       router.replace('/login');
     }
   }, [loading, user, router]);
+
+  useEffect(() => {
+    if (!user) return;
+    apiFetch<{ unreadCount: number }>('/notifications?limit=1')
+      .then((res) => setUnreadCount(res.unreadCount))
+      .catch(() => {});
+  }, [user, pathname]);
 
   if (loading || !user) {
     return (
@@ -87,9 +99,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ? [{ href: '/eoffice-import', label: 'Nhập từ eOffice', icon: IconUpload }]
       : []),
     { href: '/schedules', label: 'Lịch công tác tuần', icon: IconCalendar },
+    { href: '/mines', label: 'CSDL Mỏ khoáng sản', icon: IconMapPin },
+    { href: '/reports', label: 'Báo cáo & Đánh giá', icon: IconBarChart },
     ...(canSeeDelegations
       ? [{ href: '/delegations', label: 'Ủy quyền điều hành', icon: IconKey }]
       : []),
+    { href: '/notifications', label: 'Thông báo & Nhắc việc', icon: IconBell },
     ...(canAudit
       ? [{ href: '/audit', label: 'Nhật ký hệ thống', icon: IconShield }]
       : []),
@@ -309,6 +324,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/notifications"
+              title="Trung tâm thông báo & nhắc việc"
+              className="relative p-2 rounded-xl border transition-colors"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <IconBell size={18} />
+              {unreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </Link>
             <button
               type="button"
               onClick={toggleTheme}

@@ -5,6 +5,9 @@ import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { DelegationsModule } from './modules/delegations/delegations.module';
 import { EofficeModule } from './modules/eoffice/eoffice.module';
+import { MinesModule } from './modules/mines/mines.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { SchedulesModule } from './modules/schedules/schedules.module';
 import { TasksModule } from './modules/tasks/tasks.module';
 import { TeamsModule } from './modules/teams/teams.module';
@@ -38,6 +41,9 @@ class HealthController {
     SchedulesModule,
     DelegationsModule,
     TthcModule,
+    MinesModule,
+    ReportsModule,
+    NotificationsModule,
   ],
   controllers: [HealthController],
 })
