@@ -77,11 +77,12 @@ export class TasksService {
     private readonly auditService: AuditService,
   ) {}
 
-  enrichTask<
+  async enrichTask<
     T extends {
       status: TaskStatus;
       dueDate: Date;
       lastProgressUpdatedAt: Date | null;
+      coOwnerIds?: string[];
     },
   >(task: T) {
     const now = new Date();
@@ -93,8 +94,21 @@ export class TasksService {
       task.lastProgressUpdatedAt,
       now,
     );
+    const coOwnerIds = task.coOwnerIds ?? [];
+    let coOwners: Array<{ id: string; fullName: string; officialTitle: string }> = [];
+    if (coOwnerIds.length > 0) {
+      const users = await this.prisma.user.findMany({
+        where: { id: { in: coOwnerIds } },
+        select: { id: true, fullName: true, officialTitle: true },
+      });
+      const byId = new Map(users.map((u) => [u.id, u]));
+      coOwners = coOwnerIds
+        .map((uid) => byId.get(uid))
+        .filter((u): u is { id: string; fullName: string; officialTitle: string } => Boolean(u));
+    }
     return {
       ...task,
+      coOwners,
       visualState,
       quickUpdateColor,
     };
@@ -217,6 +231,10 @@ export class TasksService {
       const seqNo = Number(seqResult[0].next_seq);
       const code = `NV-${String(seqNo).padStart(4, '0')}`;
 
+      const sanitizedCoOwnerIds = [...new Set(input.coOwnerIds ?? [])].filter(
+        (uid) => uid !== input.ownerId,
+      );
+
       const task = await tx.task.create({
         data: {
           seqNo,
@@ -233,7 +251,7 @@ export class TasksService {
           procedureId: input.procedureId ?? null,
           ownerId: input.ownerId,
           createdById: actor.id,
-          coOwnerIds: input.coOwnerIds,
+          coOwnerIds: sanitizedCoOwnerIds,
           watcherIds: input.watcherIds,
           teamId: input.teamId ?? null,
           startDate,
@@ -262,6 +280,19 @@ export class TasksService {
 
       return task;
     });
+
+    // Notify assigned co-owners in-app
+    for (const coId of created.coOwnerIds) {
+      if (coId === actor.id) continue;
+      await this.prisma.notification.create({
+        data: {
+          userId: coId,
+          title: `Bạn được giao phối hợp nhiệm vụ ${created.code}`,
+          body: `${created.title} (Chủ trì: ${created.owner.fullName})`,
+          link: `/my-tasks`,
+        },
+      });
+    }
 
     await this.auditService.log({
       actorId: actor.id,
@@ -345,6 +376,26 @@ export class TasksService {
       }
     }
 
+    const nextOwnerId = input.ownerId ?? task.ownerId;
+    const sanitizedCoOwnerIds =
+      input.coOwnerIds !== undefined
+        ? [...new Set(input.coOwnerIds)].filter((uid) => uid !== nextOwnerId)
+        : undefined;
+
+    if (sanitizedCoOwnerIds !== undefined) {
+      const canManageCoOwners =
+        actor.systemRole === 'TP' ||
+        actor.systemRole === 'ADMIN' ||
+        (actor.systemRole === 'PP' && Boolean(actor.activeDelegation?.permissions.assign)) ||
+        Boolean(task.teamId && actor.ledTeamIds.includes(task.teamId)) ||
+        task.ownerId === actor.id;
+      if (!canManageCoOwners) {
+        throw new ForbiddenException(
+          'Chỉ Lãnh đạo phòng, Tổ trưởng phụ trách hoặc Người chủ trì mới được điều chỉnh danh sách người phối hợp.',
+        );
+      }
+    }
+
     const now = new Date();
     const shouldMoveInProgress =
       task.status === 'NOT_STARTED' &&
@@ -357,7 +408,7 @@ export class TasksService {
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
         ...(input.dueDate !== undefined ? { dueDate: new Date(input.dueDate) } : {}),
         ...(input.ownerId !== undefined ? { ownerId: input.ownerId } : {}),
-        ...(input.coOwnerIds !== undefined ? { coOwnerIds: input.coOwnerIds } : {}),
+        ...(sanitizedCoOwnerIds !== undefined ? { coOwnerIds: sanitizedCoOwnerIds } : {}),
         ...(input.teamId !== undefined ? { teamId: input.teamId } : {}),
         ...(input.progressPct !== undefined ? { progressPct: input.progressPct } : {}),
         ...(input.hasBlocker !== undefined ? { hasBlocker: input.hasBlocker } : {}),
@@ -372,6 +423,21 @@ export class TasksService {
       },
       include: TASK_INCLUDE,
     });
+
+    if (sanitizedCoOwnerIds !== undefined) {
+      const newlyAdded = sanitizedCoOwnerIds.filter((uid) => !task.coOwnerIds.includes(uid));
+      for (const coId of newlyAdded) {
+        if (coId === actor.id) continue;
+        await this.prisma.notification.create({
+          data: {
+            userId: coId,
+            title: `Bạn được thêm phối hợp nhiệm vụ ${updated.code}`,
+            body: `${updated.title} (Chủ trì: ${updated.owner.fullName})`,
+            link: `/my-tasks`,
+          },
+        });
+      }
+    }
 
     if (input.note || input.progressPct !== undefined) {
       await this.prisma.taskLog.create({

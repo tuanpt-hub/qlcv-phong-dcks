@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { canDo, toVietnamDateKey, VISUAL_STATE_META } from '@qlcv/shared';
-import { apiFetch, TaskItem } from '@/lib/api';
+import { apiFetch, StaffMember, TaskItem } from '@/lib/api';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 import { IconCheck, IconFileText, IconPause, IconPlay, IconStar, IconX } from './Icons';
@@ -23,6 +23,11 @@ export function TaskDetailDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Co-owner editor state
+  const [editingCoOwners, setEditingCoOwners] = useState(false);
+  const [draftCoOwnerIds, setDraftCoOwnerIds] = useState<string[]>([]);
+  const [staffDirectory, setStaffDirectory] = useState<StaffMember[]>([]);
+
   // Pause clock form (M07)
   const [showPauseForm, setShowPauseForm] = useState(false);
   const [pauseDocNo, setPauseDocNo] = useState('');
@@ -42,6 +47,18 @@ export function TaskDetailDrawer({
   const [logContent, setLogContent] = useState('');
   const [logType, setLogType] = useState<'COMMENT' | 'COORD_OPINION' | 'LDS_DIRECTIVE'>('COMMENT');
 
+  useEffect(() => {
+    setEditingCoOwners(false);
+    setDraftCoOwnerIds(task?.coOwnerIds ?? []);
+  }, [task?.id, task?.coOwnerIds]);
+
+  useEffect(() => {
+    if (!editingCoOwners || staffDirectory.length > 0) return;
+    apiFetch<StaffMember[]>('/users')
+      .then((list) => setStaffDirectory(list.filter((s) => s.systemRole !== 'LDS')))
+      .catch(() => {});
+  }, [editingCoOwners, staffDirectory.length]);
+
   if (!task || !user) return null;
 
   const meta = VISUAL_STATE_META[task.visualState];
@@ -55,6 +72,12 @@ export function TaskDetailDrawer({
       teamId: task.teamId,
       teamLeaderId: task.team?.leaderId ?? null,
     }).allowed;
+
+  const canManageCoOwners =
+    !isLocked &&
+    (canDo(user, 'assign_any').allowed ||
+      Boolean(task.teamId && user.ledTeamIds.includes(task.teamId)) ||
+      task.ownerId === user.id);
 
   const canReport =
     (task.status === 'IN_PROGRESS' || task.status === 'NOT_STARTED') &&
@@ -95,6 +118,18 @@ export function TaskDetailDrawer({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSaveCoOwners = () => {
+    const clean = draftCoOwnerIds.filter((uid) => uid !== task.ownerId);
+    runAction(async () => {
+      const updated = await apiFetch<TaskItem>(`/tasks/${task.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ coOwnerIds: clean }),
+      });
+      setEditingCoOwners(false);
+      return updated;
+    });
   };
 
   const toggleChecklistItem = (id: string) => {
@@ -220,6 +255,112 @@ export function TaskDetailDrawer({
           <div>
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Tiến độ</div>
             <div className="font-semibold">{task.progressPct}%</div>
+          </div>
+          <div className="col-span-2 sm:col-span-3">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Người phối hợp
+              </div>
+              {canManageCoOwners && !editingCoOwners && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftCoOwnerIds(task.coOwnerIds ?? []);
+                    setEditingCoOwners(true);
+                  }}
+                  className="text-xs font-semibold cursor-pointer hover:underline"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  {(task.coOwners?.length ?? task.coOwnerIds?.length ?? 0) > 0
+                    ? 'Sửa người phối hợp'
+                    : '+ Gán người phối hợp'}
+                </button>
+              )}
+            </div>
+
+            {!editingCoOwners ? (
+              task.coOwners && task.coOwners.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {task.coOwners.map((c) => (
+                    <span
+                      key={c.id}
+                      className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30"
+                    >
+                      {c.fullName}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-xs italic" style={{ color: 'var(--text-muted)' }}>
+                  Chưa gán người phối hợp
+                </div>
+              )
+            ) : (
+              <div className="space-y-2 mt-1">
+                <div
+                  className="rounded-xl border p-2 max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  {staffDirectory
+                    .filter((s) => s.id !== task.ownerId)
+                    .map((s) => {
+                      const checked = draftCoOwnerIds.includes(s.id);
+                      return (
+                        <label
+                          key={s.id}
+                          className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs cursor-pointer border ${
+                            checked
+                              ? 'bg-violet-500/12 border-violet-500/40 font-semibold text-violet-700 dark:text-violet-200'
+                              : 'border-transparent hover:bg-black/5 dark:hover:bg-white/5'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setDraftCoOwnerIds((prev) =>
+                                prev.includes(s.id)
+                                  ? prev.filter((id) => id !== s.id)
+                                  : [...prev, s.id],
+                              )
+                            }
+                            className="rounded accent-violet-600 shrink-0"
+                          />
+                          <span className="truncate">
+                            {s.fullName}{' '}
+                            <span className="opacity-65 font-normal">({s.officialTitle})</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setDraftCoOwnerIds(task.coOwnerIds ?? []);
+                      setEditingCoOwners(false);
+                    }}
+                    className="px-3 py-1 rounded-lg border text-xs font-medium cursor-pointer"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleSaveCoOwners}
+                    className="px-3 py-1 rounded-lg text-xs font-semibold btn-accent cursor-pointer disabled:opacity-60"
+                  >
+                    {busy ? 'Đang lưu...' : 'Lưu phối hợp'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
           <div className="col-span-2 sm:col-span-3">
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>Tổ công tác</div>

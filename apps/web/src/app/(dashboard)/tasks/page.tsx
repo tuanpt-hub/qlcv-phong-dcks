@@ -572,8 +572,16 @@ function TasksContent() {
                           </div>
                         </td>
 
-                        <td className="py-3.5 px-3 whitespace-nowrap font-medium">
-                          {t.owner.fullName}
+                        <td className="py-3.5 px-3 font-medium">
+                          <div className="whitespace-nowrap">{t.owner.fullName}</div>
+                          {t.coOwners && t.coOwners.length > 0 && (
+                            <div
+                              className="text-[11px] mt-0.5 text-violet-700 dark:text-violet-300 truncate max-w-[170px]"
+                              title={`Phối hợp: ${t.coOwners.map((c) => c.fullName).join(', ')}`}
+                            >
+                              PH: {t.coOwners.map((c) => c.fullName).join(', ')}
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-3.5 px-3">
@@ -680,6 +688,11 @@ function TasksContent() {
                         <strong>{formatVnDate(toVietnamDateKey(t.dueDate))}</strong> · Tiến độ:{' '}
                         <strong>{t.progressPct}%</strong>
                       </div>
+                      {t.coOwners && t.coOwners.length > 0 && (
+                        <div className="text-violet-700 dark:text-violet-300">
+                          Phối hợp: <strong>{t.coOwners.map((c) => c.fullName).join(', ')}</strong>
+                        </div>
+                      )}
                     </div>
                   </button>
                 );

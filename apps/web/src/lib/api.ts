@@ -82,6 +82,7 @@ export interface TaskItem {
   orgName: string | null;
   ownerId: string;
   coOwnerIds: string[];
+  coOwners?: Array<{ id: string; fullName: string; officialTitle: string }>;
   watcherIds: string[];
   teamId: string | null;
   startDate: string;

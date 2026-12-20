@@ -42,17 +42,34 @@ export class ViewsService {
     });
 
     const now = new Date();
-    return tasks
-      .filter((t) => canViewTask(actor, t))
-      .map((t) => ({
-        ...t,
-        visualState: computeTaskVisualState(
-          { status: t.status as SharedTaskStatus, dueDate: t.dueDate },
-          now,
+    const visible = tasks.filter((t) => canViewTask(actor, t));
+    const allCoOwnerIds = [
+      ...new Set(visible.flatMap((t) => t.coOwnerIds ?? [])),
+    ];
+    const coOwnerUsers =
+      allCoOwnerIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: allCoOwnerIds } },
+            select: { id: true, fullName: true, officialTitle: true },
+          })
+        : [];
+    const coOwnerMap = new Map(coOwnerUsers.map((u) => [u.id, u]));
+
+    return visible.map((t) => ({
+      ...t,
+      coOwners: (t.coOwnerIds ?? [])
+        .map((uid) => coOwnerMap.get(uid))
+        .filter(
+          (u): u is { id: string; fullName: string; officialTitle: string } =>
+            Boolean(u),
         ),
-        quickUpdateColor: computeQuickUpdateColor(t.lastProgressUpdatedAt, now),
-        daysRemaining: calendarDaysDiff(t.dueDate, now),
-      }));
+      visualState: computeTaskVisualState(
+        { status: t.status as SharedTaskStatus, dueDate: t.dueDate },
+        now,
+      ),
+      quickUpdateColor: computeQuickUpdateColor(t.lastProgressUpdatedAt, now),
+      daysRemaining: calendarDaysDiff(t.dueDate, now),
+    }));
   }
 
   async getDashboard(actor: AuthenticatedUser) {
@@ -372,7 +389,8 @@ export class ViewsService {
           t.title.toLowerCase().includes(q) ||
           (t.docInNo ?? '').toLowerCase().includes(q) ||
           (t.orgName ?? '').toLowerCase().includes(q) ||
-          t.owner.fullName.toLowerCase().includes(q),
+          t.owner.fullName.toLowerCase().includes(q) ||
+          t.coOwners.some((c) => c.fullName.toLowerCase().includes(q)),
       );
     }
 

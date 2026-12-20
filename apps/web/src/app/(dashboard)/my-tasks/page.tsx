@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { toVietnamDateKey, VISUAL_STATE_META } from '@qlcv/shared';
 import { apiFetch, TaskItem } from '@/lib/api';
+import { useAuth } from '@/components/AuthProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import { TaskDetailDrawer } from '@/components/TaskDetailDrawer';
 import { LoadingState } from '@/components/LoadingState';
@@ -19,6 +20,7 @@ interface MyTasksResponse {
 }
 
 export default function MyTasksPage() {
+  const { user } = useAuth();
   const { theme } = useTheme();
   const [data, setData] = useState<MyTasksResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -94,19 +96,27 @@ export default function MyTasksPage() {
         ) : (
           list.map((t) => {
             const meta = VISUAL_STATE_META[t.visualState];
+            const isMyCoOwned = user ? t.ownerId !== user.id && t.coOwnerIds.includes(user.id) : tab === 'coOwned';
+            const coOwners = t.coOwners ?? [];
             return (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setSelectedTask(t)}
-                className="w-full text-left surface-card rounded-2xl p-4 border-l-4 cursor-pointer space-y-1.5"
+                className="w-full text-left surface-card rounded-2xl p-4 border-l-4 cursor-pointer space-y-2 transition-shadow hover:shadow-sm"
                 style={{ borderLeftColor: meta.hex }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs font-bold">{t.code}</span>
-                    <span className="text-xs px-2 py-0.5 rounded-md border" style={{ borderColor: 'var(--border-subtle)' }}>
-                      {tab === 'coOwned' ? 'Phối hợp' : tab === 'owned' ? 'Chủ trì' : 'Hoàn thành'}
+                    <span
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-md border ${
+                        isMyCoOwned
+                          ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30'
+                          : 'bg-blue-500/12 text-blue-700 dark:text-blue-300 border-blue-500/30'
+                      }`}
+                    >
+                      {isMyCoOwned ? 'Phối hợp' : 'Chủ trì'}
                     </span>
                   </div>
                   <span
@@ -120,10 +130,42 @@ export default function MyTasksPage() {
                     {meta.label}
                   </span>
                 </div>
+
                 <div className="text-sm sm:text-base font-semibold">{t.title}</div>
-                <div className="text-xs sm:text-sm" style={{ color: 'var(--text-muted)' }}>
-                  Tổ: {t.team?.name ?? 'Trực tiếp'} · Chủ trì: {t.owner.fullName} · Hạn:{' '}
-                  {toVietnamDateKey(t.dueDate)} · Tiến độ: {t.progressPct}%
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm" style={{ color: 'var(--text-muted)' }}>
+                  <span>
+                    Tổ: <strong style={{ color: 'var(--text-primary)' }}>{t.team?.name ?? 'Trực tiếp'}</strong>
+                  </span>
+                  <span>
+                    Chủ trì: <strong style={{ color: 'var(--text-primary)' }}>{t.owner.fullName}</strong>
+                  </span>
+                  <span>
+                    Hạn: <strong style={{ color: 'var(--text-primary)' }}>{toVietnamDateKey(t.dueDate)}</strong>
+                  </span>
+                  <span>
+                    Tiến độ: <strong style={{ color: 'var(--text-primary)' }}>{t.progressPct}%</strong>
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-xs pt-0.5">
+                  <span className="font-medium" style={{ color: 'var(--text-muted)' }}>
+                    Phối hợp:
+                  </span>
+                  {coOwners.length > 0 ? (
+                    coOwners.map((c) => (
+                      <span
+                        key={c.id}
+                        className="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-violet-500/12 text-violet-700 dark:text-violet-300 border border-violet-500/25"
+                      >
+                        {c.fullName}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="italic" style={{ color: 'var(--text-muted)' }}>
+                      Không có
+                    </span>
+                  )}
                 </div>
               </button>
             );

@@ -27,6 +27,7 @@ export function TaskModal({
   const [priority, setPriority] = useState('NORMAL');
   const [teamId, setTeamId] = useState('');
   const [ownerId, setOwnerId] = useState(user?.id ?? '');
+  const [coOwnerIds, setCoOwnerIds] = useState<string[]>([]);
   const [dueDate, setDueDate] = useState('');
   const [docInNo, setDocInNo] = useState('');
   const [orgName, setOrgName] = useState('');
@@ -53,6 +54,34 @@ export function TaskModal({
     return staff.filter((s) => s.id === user.id);
   }, [user, canAssignRoom, isTeamLeaderOnly, selectedTeam, staff]);
 
+  const effectiveOwnerId =
+    !user
+      ? ''
+      : !canAssignRoom && !selectedTeam
+        ? user.id
+        : ownerId || user.id;
+
+  const coOwnerCandidates = useMemo(() => {
+    const base = staff.filter(
+      (s) => s.systemRole !== 'LDS' && s.id !== effectiveOwnerId,
+    );
+    // Show members of the selected team first for quick picking
+    if (selectedTeam) {
+      return [...base].sort((a, b) => {
+        const aIn = selectedTeam.memberIds.includes(a.id) ? 0 : 1;
+        const bIn = selectedTeam.memberIds.includes(b.id) ? 0 : 1;
+        return aIn - bIn;
+      });
+    }
+    return base;
+  }, [staff, effectiveOwnerId, selectedTeam]);
+
+  const toggleCoOwner = (uid: string) => {
+    setCoOwnerIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid],
+    );
+  };
+
   if (!open || !user) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -66,8 +95,7 @@ export function TaskModal({
         .filter(Boolean)
         .map((text, idx) => ({ id: `c-${idx + 1}`, text, done: false }));
 
-      const effectiveOwnerId =
-        !canAssignRoom && !selectedTeam ? user.id : ownerId || user.id;
+      const cleanCoOwnerIds = coOwnerIds.filter((uid) => uid !== effectiveOwnerId);
 
       await apiFetch('/tasks', {
         method: 'POST',
@@ -77,6 +105,7 @@ export function TaskModal({
           priority,
           teamId: teamId || null,
           ownerId: effectiveOwnerId,
+          coOwnerIds: cleanCoOwnerIds,
           dueDate: dueDate ? new Date(`${dueDate}T17:00:00+07:00`).toISOString() : null,
           docInNo: docInNo || null,
           orgName: orgName || null,
@@ -85,6 +114,7 @@ export function TaskModal({
         }),
       });
       setTitle('');
+      setCoOwnerIds([]);
       setDocInNo('');
       setOrgName('');
       onCreated();
@@ -196,6 +226,7 @@ export function TaskModal({
                   setTeamId(nextTeam);
                   if (!canAssignRoom && !nextTeam) {
                     setOwnerId(user.id);
+                    setCoOwnerIds((prev) => prev.filter((id) => id !== user.id));
                   }
                 }}
                 className="w-full px-3 py-2 rounded-xl border text-sm"
@@ -219,7 +250,11 @@ export function TaskModal({
               </label>
               <select
                 value={ownerId}
-                onChange={(e) => setOwnerId(e.target.value)}
+                onChange={(e) => {
+                  const nextOwner = e.target.value;
+                  setOwnerId(nextOwner);
+                  setCoOwnerIds((prev) => prev.filter((id) => id !== nextOwner));
+                }}
                 disabled={!canAssignRoom && !selectedTeam}
                 className="w-full px-3 py-2 rounded-xl border text-sm disabled:opacity-75"
                 style={{
@@ -233,6 +268,85 @@ export function TaskModal({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          {/* Người phối hợp (Multi-select) */}
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-sm font-medium">
+                Người phối hợp{' '}
+                <span className="text-xs font-normal" style={{ color: 'var(--text-muted)' }}>
+                  (tùy chọn — có thể chọn nhiều cán bộ)
+                </span>
+              </label>
+              {coOwnerIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCoOwnerIds([])}
+                  className="text-xs font-medium text-rose-600 dark:text-rose-400 cursor-pointer hover:underline"
+                >
+                  Bỏ chọn ({coOwnerIds.length})
+                </button>
+              )}
+            </div>
+
+            {coOwnerIds.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {coOwnerIds.map((uid) => {
+                  const member = staff.find((s) => s.id === uid);
+                  if (!member) return null;
+                  return (
+                    <span
+                      key={uid}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30"
+                    >
+                      {member.fullName}
+                      <button
+                        type="button"
+                        onClick={() => toggleCoOwner(uid)}
+                        className="hover:opacity-70 cursor-pointer ml-0.5"
+                        aria-label={`Bỏ ${member.fullName}`}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            <div
+              className="rounded-xl border p-2 max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              {coOwnerCandidates.map((s) => {
+                const checked = coOwnerIds.includes(s.id);
+                return (
+                  <label
+                    key={s.id}
+                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors border ${
+                      checked
+                        ? 'bg-violet-500/12 border-violet-500/40 font-semibold text-violet-700 dark:text-violet-200'
+                        : 'border-transparent hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleCoOwner(s.id)}
+                      className="rounded accent-violet-600 shrink-0"
+                    />
+                    <span className="truncate">
+                      {s.fullName}{' '}
+                      <span className="opacity-65 font-normal">({s.officialTitle})</span>
+                    </span>
+                  </label>
+                );
+              })}
             </div>
           </div>
 
