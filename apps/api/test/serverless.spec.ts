@@ -18,7 +18,7 @@ describe('Vercel Serverless Entrypoint Verification (apps/api/api/index.js)', ()
 
     const loginRes = await request(server)
       .post('/api/auth/login')
-      .send({ username: 'nvthanh', password: 'Dcks@2026' })
+      .send({ username: 'thanhnv.sct', password: 'Dcks@2026' })
       .expect(201);
     expect(loginRes.body.accessToken).toBeTruthy();
 

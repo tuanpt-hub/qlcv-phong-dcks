@@ -59,8 +59,8 @@ describe('Sprint 2 Integration & RBAC Suite (M04 eOffice, M05 Schedules, M06 Del
   });
 
   it('M04 eOffice: enforces RBAC, parses sample Excel, detects duplicates, auto-fills +7d dueDate, suggests owner by area, and batch commits', async () => {
-    const tp = await loginAs('nvthanh');
-    const pp = await loginAs('ndchung');
+    const tp = await loginAs('thanhnv.sct');
+    const pp = await loginAs('chungnd.sct');
 
     // PP without delegation cannot preview/import eOffice
     const ppBlocked = await request(app.getHttpServer())
@@ -147,9 +147,9 @@ describe('Sprint 2 Integration & RBAC Suite (M04 eOffice, M05 Schedules, M06 Del
   });
 
   it('M05 Weekly Schedule: 7-day slots, TP approval, post-approval MỚI flag, and LDS read-only block', async () => {
-    const tp = await loginAs('nvthanh');
-    const cv = await loginAs('dxanh');
-    const lds = await loginAs('lanhdaoso');
+    const tp = await loginAs('thanhnv.sct');
+    const cv = await loginAs('anhdx.sct');
+    const lds = await loginAs('lanhdaoso.sct');
 
     // LDS cannot register schedule
     const ldsBlocked = await request(app.getHttpServer())
@@ -263,9 +263,9 @@ describe('Sprint 2 Integration & RBAC Suite (M04 eOffice, M05 Schedules, M06 Del
   });
 
   it('M06 Delegation (Điều 5.7): blocks CV delegatee, enforces granular delegated perms, blocks sub-delegation, and revokes immediately', async () => {
-    const tp = await loginAs('nvthanh');
-    const ppChanh = await loginAs('lqchanh');
-    const cv = await prisma.user.findUniqueOrThrow({ where: { username: 'dxanh' } });
+    const tp = await loginAs('thanhnv.sct');
+    const ppChanh = await loginAs('chanhlq.sct');
+    const cv = await prisma.user.findUniqueOrThrow({ where: { username: 'anhdx.sct' } });
 
     const startsAt = new Date(Date.now() - 60_000).toISOString();
     const endsAt = new Date(Date.now() + 86_400_000).toISOString();
@@ -313,7 +313,7 @@ describe('Sprint 2 Integration & RBAC Suite (M04 eOffice, M05 Schedules, M06 Del
     expect(eofficeDenied.status).toBe(403);
 
     // PP_DEL CANNOT sub-delegate (anti privilege escalation Điều 5.7)
-    const ppChung = await prisma.user.findUniqueOrThrow({ where: { username: 'ndchung' } });
+    const ppChung = await prisma.user.findUniqueOrThrow({ where: { username: 'chungnd.sct' } });
     const subDelDenied = await request(app.getHttpServer())
       .post('/api/delegations')
       .set('Authorization', `Bearer ${ppChanh.token}`)

@@ -47,8 +47,8 @@ describe('Sprint 1 Integration & RBAC Acceptance Suite (PRD v2.0 Section 8.3)', 
   });
 
   it('TC-RBAC-01: PP without delegation gets 403 on assign_any and approve_tp', async () => {
-    const pp = await loginAs('ndchung');
-    const cv = await prisma.user.findUniqueOrThrow({ where: { username: 'dxanh' } });
+    const pp = await loginAs('chungnd.sct');
+    const cv = await prisma.user.findUniqueOrThrow({ where: { username: 'anhdx.sct' } });
     const waitTpTask = await prisma.task.findFirstOrThrow({ where: { status: 'WAIT_TP' } });
 
     const assignRes = await request(app.getHttpServer())
@@ -75,8 +75,8 @@ describe('Sprint 1 Integration & RBAC Acceptance Suite (PRD v2.0 Section 8.3)', 
   });
 
   it('TC-RBAC-02: PP_DEL is hard-blocked from admin_system and cancel_task even with active delegation', async () => {
-    const tp = await prisma.user.findUniqueOrThrow({ where: { username: 'nvthanh' } });
-    const pp = await prisma.user.findUniqueOrThrow({ where: { username: 'nvtinh' } });
+    const tp = await prisma.user.findUniqueOrThrow({ where: { username: 'thanhnv.sct' } });
+    const pp = await prisma.user.findUniqueOrThrow({ where: { username: 'tinhnv.sct' } });
 
     const del = await prisma.delegation.create({
       data: {
@@ -91,7 +91,7 @@ describe('Sprint 1 Integration & RBAC Acceptance Suite (PRD v2.0 Section 8.3)', 
     });
     createdDelegationIds.push(del.id);
 
-    const ppDel = await loginAs('nvtinh');
+    const ppDel = await loginAs('tinhnv.sct');
     expect(ppDel.user.effectiveRole).toBe('PP_DEL');
 
     // Hard-blocked from Admin / Audit
@@ -110,11 +110,11 @@ describe('Sprint 1 Integration & RBAC Acceptance Suite (PRD v2.0 Section 8.3)', 
   });
 
   it('TC-RBAC-03: TT Tổ 6 cannot assign to outsider or approve task of Tổ 3', async () => {
-    const tt = await loginAs('vdhung');
+    const tt = await loginAs('hungvd.sct');
     const team6 = await prisma.team.findFirstOrThrow({
       where: { name: { contains: 'Tổ 6' } },
     });
-    const outsider = await prisma.user.findUniqueOrThrow({ where: { username: 'dxanh' } });
+    const outsider = await prisma.user.findUniqueOrThrow({ where: { username: 'anhdx.sct' } });
     const waitTtTeam4 = await prisma.task.findFirstOrThrow({ where: { status: 'WAIT_TT' } });
 
     const assignOutside = await request(app.getHttpServer())
@@ -135,7 +135,7 @@ describe('Sprint 1 Integration & RBAC Acceptance Suite (PRD v2.0 Section 8.3)', 
   });
 
   it('TC-RBAC-04: CV only sees own/co-owned tasks and member teams; co-owner cannot report complete', async () => {
-    const cv = await loginAs('dxanh');
+    const cv = await loginAs('anhdx.sct');
 
     const tasksRes = await request(app.getHttpServer())
       .get('/api/views/tasks')
@@ -176,7 +176,7 @@ describe('Sprint 1 Integration & RBAC Acceptance Suite (PRD v2.0 Section 8.3)', 
   });
 
   it('TC-RBAC-05: LDS is strictly read-only except LDS_DIRECTIVE comments', async () => {
-    const lds = await loginAs('lanhdaoso');
+    const lds = await loginAs('lanhdaoso.sct');
     const anyTask = await prisma.task.findFirstOrThrow({ where: { status: 'IN_PROGRESS' } });
 
     const createRes = await request(app.getHttpServer())
@@ -196,10 +196,10 @@ describe('Sprint 1 Integration & RBAC Acceptance Suite (PRD v2.0 Section 8.3)', 
   });
 
   it('TC-FLOW-01 & TC-FLOW-02: 2-level routing (Team 1 skips WAIT_TT; Team 3 goes WAIT_TT -> Return -> WAIT_TT -> WAIT_TP -> COMPLETED locked)', async () => {
-    const tp = await loginAs('nvthanh');
-    const ppChung = await loginAs('ndchung');
-    const cvThanh = await loginAs('dvthanh');
-    const cvAnh = await loginAs('dxanh');
+    const tp = await loginAs('thanhnv.sct');
+    const ppChung = await loginAs('chungnd.sct');
+    const cvThanh = await loginAs('thanhdv.sct');
+    const cvAnh = await loginAs('anhdx.sct');
 
     const team1 = await prisma.team.findFirstOrThrow({ where: { name: { contains: 'Tổ 1' } } });
     const team3 = await prisma.team.findFirstOrThrow({ where: { name: { contains: 'Tổ 3' } } });
@@ -311,7 +311,7 @@ describe('Sprint 1 Integration & RBAC Acceptance Suite (PRD v2.0 Section 8.3)', 
   });
 
   it('TC-QU-01 & Excel Export: Quick Update flips task to GREEN immediately and Excel has 2 sheets', async () => {
-    const cv = await loginAs('vdhung');
+    const cv = await loginAs('hungvd.sct');
     const quRes = await request(app.getHttpServer())
       .get('/api/views/quick-update')
       .set('Authorization', `Bearer ${cv.token}`)
@@ -334,7 +334,7 @@ describe('Sprint 1 Integration & RBAC Acceptance Suite (PRD v2.0 Section 8.3)', 
     expect(saveRes.body.progressPct).toBe(70);
 
     // Verify Excel export
-    const tp = await loginAs('nvthanh');
+    const tp = await loginAs('thanhnv.sct');
     const xlsxRes = await request(app.getHttpServer())
       .get('/api/views/tasks/export.xlsx')
       .set('Authorization', `Bearer ${tp.token}`)

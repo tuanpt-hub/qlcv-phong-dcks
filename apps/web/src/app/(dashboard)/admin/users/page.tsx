@@ -714,7 +714,7 @@ export default function AdminUsersPage() {
                       onChange={(e) =>
                         setForm({ ...form, username: e.target.value.toLowerCase() })
                       }
-                      placeholder="vd: nvan_a"
+                      placeholder="vd: thanhnv.sct"
                       className="w-full px-3 py-2 rounded-xl border text-sm disabled:opacity-65"
                       style={{
                         backgroundColor: 'var(--bg-subtle)',

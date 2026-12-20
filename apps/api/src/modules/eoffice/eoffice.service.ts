@@ -14,17 +14,17 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 
 const AREA_KEYWORDS: Array<{ keywords: string[]; username: string; teamHint?: string }> = [
-  { keywords: ['nghi sơn', 'trường lâm', 'tĩnh gia'], username: 'ndchung', teamHint: 'Tổ 3' },
-  { keywords: ['như xuân', 'thường xuân', 'tiền cấp quyền', 'đấu giá'], username: 'nvtinh', teamHint: 'Tổ 4' },
-  { keywords: ['vĩnh lộc', 'bá thước', 'thanh tra', 'xử phạt'], username: 'lqchanh', teamHint: 'Tổ 5' },
-  { keywords: ['cẩm thủy', 'thiệu hóa', 'quảng xương'], username: 'dxanh', teamHint: 'Tổ 3' },
-  { keywords: ['thọ xuân', 'quan sơn', 'quan hóa'], username: 'lvhai', teamHint: 'Tổ 3' },
-  { keywords: ['thạch thành', 'hậu lộc', 'nga sơn', 'tổng hợp báo cáo'], username: 'ttlien', teamHint: 'Tổ 3' },
-  { keywords: ['ngọc lặc', 'triệu sơn'], username: 'ttquyen', teamHint: 'Tổ 6' },
-  { keywords: ['yên định', 'mường lát', 'cát', 'khu vực cấm'], username: 'vdhung', teamHint: 'Tổ 2' },
-  { keywords: ['như thanh', 'nông cống'], username: 'ntpthao', teamHint: 'Tổ 4' },
-  { keywords: ['hà trung', 'hoằng hóa', 'sầm sơn', 'bỉm sơn'], username: 'htthuy', teamHint: 'Tổ 2' },
-  { keywords: ['403', 'đông sơn', 'lang chánh', 'tp thanh hóa', 'vlxd'], username: 'dvthanh', teamHint: 'Tổ 1' },
+  { keywords: ['nghi sơn', 'trường lâm', 'tĩnh gia'], username: 'chungnd.sct', teamHint: 'Tổ 3' },
+  { keywords: ['như xuân', 'thường xuân', 'tiền cấp quyền', 'đấu giá'], username: 'tinhnv.sct', teamHint: 'Tổ 4' },
+  { keywords: ['vĩnh lộc', 'bá thước', 'thanh tra', 'xử phạt'], username: 'chanhlq.sct', teamHint: 'Tổ 5' },
+  { keywords: ['cẩm thủy', 'thiệu hóa', 'quảng xương'], username: 'anhdx.sct', teamHint: 'Tổ 3' },
+  { keywords: ['thọ xuân', 'quan sơn', 'quan hóa'], username: 'hailv.sct', teamHint: 'Tổ 3' },
+  { keywords: ['thạch thành', 'hậu lộc', 'nga sơn', 'tổng hợp báo cáo'], username: 'lientt.sct', teamHint: 'Tổ 3' },
+  { keywords: ['ngọc lặc', 'triệu sơn'], username: 'quyentt.sct', teamHint: 'Tổ 6' },
+  { keywords: ['yên định', 'mường lát', 'cát', 'khu vực cấm'], username: 'hungvd.sct', teamHint: 'Tổ 2' },
+  { keywords: ['như thanh', 'nông cống'], username: 'thaontp.sct', teamHint: 'Tổ 4' },
+  { keywords: ['hà trung', 'hoằng hóa', 'sầm sơn', 'bỉm sơn'], username: 'thuyhtt.sct', teamHint: 'Tổ 2' },
+  { keywords: ['403', 'đông sơn', 'lang chánh', 'tp thanh hóa', 'vlxd'], username: 'thanhdv.sct', teamHint: 'Tổ 1' },
 ];
 
 function normalizeHeader(h: string): string {
@@ -355,7 +355,7 @@ export class EofficeService {
       }
     }
 
-    const defaultOwner = userByUsername.get('dvthanh') ?? users[0];
+    const defaultOwner = userByUsername.get('thanhdv.sct') ?? users[0];
     const now = new Date();
     const defaultPlus7 = new Date(now.getTime() + 7 * 86_400_000);
 

@@ -44,9 +44,9 @@ describe('Sprint 3 Integration & RBAC Suite (M07 TTHC/Pause Clock & M08 Working 
   });
 
   it('TC-CLOCK-01 (M07): TTHC Pause Clock across weekend & Jan 1 holiday shifts dueDate by exact 7 working days + enforces co-owner 403', async () => {
-    const tp = await loginAs('nvthanh');
-    const cvAnh = await loginAs('dxanh');
-    const cvLien = await loginAs('ttlien');
+    const tp = await loginAs('thanhnv.sct');
+    const cvAnh = await loginAs('anhdx.sct');
+    const cvLien = await loginAs('lientt.sct');
 
     const proc = await prisma.procedure.findFirstOrThrow();
     const team3 = await prisma.team.findFirstOrThrow({
@@ -129,10 +129,10 @@ describe('Sprint 3 Integration & RBAC Suite (M07 TTHC/Pause Clock & M08 Working 
   });
 
   it('M08 Working Groups: TP creates team, TT edits own team, TT blocked from changing leader or editing other team, CV blocked from non-member team', async () => {
-    const tp = await loginAs('nvthanh');
-    const ppChung = await loginAs('ndchung');
-    const ttHung = await loginAs('vdhung');
-    const cvAnh = await loginAs('dxanh');
+    const tp = await loginAs('thanhnv.sct');
+    const ppChung = await loginAs('chungnd.sct');
+    const ttHung = await loginAs('hungvd.sct');
+    const cvAnh = await loginAs('anhdx.sct');
 
     // PP (non-delegated) cannot create team
     const ppCreate = await request(app.getHttpServer())
@@ -164,7 +164,7 @@ describe('Sprint 3 Integration & RBAC Suite (M07 TTHC/Pause Clock & M08 Working 
     createdTeamIds.push(newTeamId);
 
     // Reload TT token so ledTeamIds includes newTeamId
-    const ttHungFresh = await loginAs('vdhung');
+    const ttHungFresh = await loginAs('hungvd.sct');
 
     // TT edits own team description & progress -> 200 OK
     const ttEditOwn = await request(app.getHttpServer())

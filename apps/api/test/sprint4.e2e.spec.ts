@@ -46,10 +46,10 @@ describe('Sprint 4 Integration & RBAC Suite (M09 Mines DB & Reports, M10 Notific
   });
 
   it('M09 Mines DB: CV edits with old->new diff, LDS blocked 403, non-TP blocked from undo/delete, TP undoes & creates review task & soft deletes', async () => {
-    const tp = await loginAs('nvthanh');
-    const cvAnh = await loginAs('dxanh');
-    const ppChung = await loginAs('ndchung');
-    const lds = await loginAs('lanhdaoso');
+    const tp = await loginAs('thanhnv.sct');
+    const cvAnh = await loginAs('anhdx.sct');
+    const ppChung = await loginAs('chungnd.sct');
+    const lds = await loginAs('lanhdaoso.sct');
 
     // LDS blocked from creating mine
     const ldsCreate = await request(app.getHttpServer())
@@ -130,9 +130,9 @@ describe('Sprint 4 Integration & RBAC Suite (M09 Mines DB & Reports, M10 Notific
   });
 
   it('M09 Reports: strictly shows ONLY 3 official titles (no Tổ trưởng), enforces role scoping, and exports real Excel & Word (.docx)', async () => {
-    const tp = await loginAs('nvthanh');
-    const cvAnh = await loginAs('dxanh');
-    const ttHung = await loginAs('vdhung');
+    const tp = await loginAs('thanhnv.sct');
+    const cvAnh = await loginAs('anhdx.sct');
+    const ttHung = await loginAs('hungvd.sct');
 
     // TP sees all 12 department staff with ONLY the 3 official titles
     const tpRep = await request(app.getHttpServer())
@@ -194,8 +194,8 @@ describe('Sprint 4 Integration & RBAC Suite (M09 Mines DB & Reports, M10 Notific
   });
 
   it('M10 Notifications & Scheduler: blocks CV from triggering sweep, TP triggers sweep queueing app + outbox, mark-all-read clears unreadCount', async () => {
-    const tp = await loginAs('nvthanh');
-    const cvAnh = await loginAs('dxanh');
+    const tp = await loginAs('thanhnv.sct');
+    const cvAnh = await loginAs('anhdx.sct');
 
     const cvSweep = await request(app.getHttpServer())
       .post('/api/notifications/run-sweep')
@@ -228,9 +228,9 @@ describe('Sprint 4 Integration & RBAC Suite (M09 Mines DB & Reports, M10 Notific
   });
 
   it('M09 Mines Upgrade: manages MineralType catalog (add/edit/sync/delete) and supports multi-dimensional filtering (group, oldDistrict, grantMethod 66.4)', async () => {
-    const tp = await loginAs('nvthanh');
-    const cvAnh = await loginAs('dxanh');
-    const lds = await loginAs('lanhdaoso');
+    const tp = await loginAs('thanhnv.sct');
+    const cvAnh = await loginAs('anhdx.sct');
+    const lds = await loginAs('lanhdaoso.sct');
 
     // LDS blocked from creating mineral type
     await request(app.getHttpServer())

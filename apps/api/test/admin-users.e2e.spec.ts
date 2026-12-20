@@ -43,10 +43,10 @@ describe('Admin User Management & Granular Permissions E2E Suite', () => {
   });
 
   it('blocks non-admin roles (PP, CV, LDS) with 403 and lets TP create, adjust permissions live, reset password, and soft-disable users', async () => {
-    const tp = await loginAs('nvthanh');
-    const pp = await loginAs('ndchung');
-    const cv = await loginAs('dxanh');
-    const lds = await loginAs('lanhdaoso');
+    const tp = await loginAs('thanhnv.sct');
+    const pp = await loginAs('chungnd.sct');
+    const cv = await loginAs('anhdx.sct');
+    const lds = await loginAs('lanhdaoso.sct');
 
     // Non-admins receive 403 Forbidden
     for (const actor of [pp, cv, lds]) {
