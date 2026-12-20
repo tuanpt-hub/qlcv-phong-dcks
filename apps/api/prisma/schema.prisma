@@ -1,0 +1,426 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SystemRole {
+  TP
+  PP
+  CV
+  LDS
+  ADMIN
+}
+
+enum TeamType {
+  REGULAR
+  PROJECT
+}
+
+enum TaskType {
+  TTHC
+  CHI_DAO
+  BAO_CAO
+  KIEM_TRA
+  PHOI_HOP
+  KHAC
+}
+
+enum TaskSource {
+  EOFFICE
+  TP_ASSIGN
+  TT_ASSIGN
+  SELF
+}
+
+enum TaskPriority {
+  URGENT
+  HIGH
+  NORMAL
+  LOW
+}
+
+enum TaskStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  PAUSED
+  WAIT_TT
+  WAIT_TP
+  COMPLETED
+  CANCELED
+}
+
+enum ResultDocStatus {
+  SUBMITTED_LDS
+  ISSUED
+}
+
+enum LogType {
+  PROGRESS
+  COMMENT
+  COORD_OPINION
+  LDS_DIRECTIVE
+  STATUS
+  ASSIGN
+}
+
+enum DelegationStatus {
+  SCHEDULED
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+enum ScheduleSlot {
+  AM
+  PM
+}
+
+model User {
+  id               String    @id @default(uuid()) @db.Uuid
+  username         String    @unique @db.VarChar(64)
+  passwordHash     String    @map("password_hash")
+  fullName         String    @map("full_name") @db.VarChar(150)
+  email            String    @unique @db.VarChar(180)
+  phoneZalo        String?   @map("phone_zalo") @db.VarChar(20)
+  zaloVerified     Boolean   @default(false) @map("zalo_verified")
+  systemRole       SystemRole @map("system_role")
+  officialTitle    String    @map("official_title") @db.VarChar(60)
+  areaSummary      String?   @map("area_summary") @db.VarChar(255)
+  communesList     String?   @map("communes_list")
+  isActive         Boolean   @default(true) @map("is_active")
+  failedLoginCount Int       @default(0) @map("failed_login_count")
+  lockedUntil      DateTime? @map("locked_until")
+  lastResetSentAt  DateTime? @map("last_reset_sent_at")
+  themePref        String    @default("light") @map("theme_pref") @db.VarChar(16)
+  notifPrefs       Json      @default("{}") @map("notif_prefs")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  ledTeams          Team[]          @relation("TeamLeader")
+  coordinatedTeams  Team[]          @relation("TeamCoordinator")
+  teamMemberships   TeamMember[]
+  ownedTasks        Task[]          @relation("TaskOwner")
+  createdTasks      Task[]          @relation("TaskCreator")
+  taskPauses        TaskPause[]
+  taskLogs          TaskLog[]
+  trackedMines      Mine[]          @relation("MineOwner")
+  updatedMines      Mine[]          @relation("MineUpdater")
+  schedules         Schedule[]
+  approvedSchedules ScheduleWeek[]  @relation("ScheduleApprover")
+  delegationsGiven  Delegation[]    @relation("Delegator")
+  delegationsRecv   Delegation[]    @relation("Delegatee")
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+
+  @@map("users")
+}
+
+model Team {
+  id            String    @id @default(uuid()) @db.Uuid
+  name          String    @db.VarChar(200)
+  type          TeamType  @default(REGULAR)
+  description   String?
+  leaderId      String    @map("leader_id") @db.Uuid
+  coordinatorId String?   @map("coordinator_id") @db.Uuid
+  progressPct   Int       @default(0) @map("progress_pct")
+  startDate     DateTime? @map("start_date")
+  endDate       DateTime? @map("end_date")
+  milestones    Json      @default("[]")
+  isArchived    Boolean   @default(false) @map("is_archived")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  leader      User         @relation("TeamLeader", fields: [leaderId], references: [id])
+  coordinator User?        @relation("TeamCoordinator", fields: [coordinatorId], references: [id])
+  members     TeamMember[]
+  tasks       Task[]
+
+  @@map("teams")
+}
+
+model TeamMember {
+  teamId   String   @map("team_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  joinedAt DateTime @default(now()) @map("joined_at")
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@map("team_members")
+}
+
+model Procedure {
+  id               String   @id @default(uuid()) @db.Uuid
+  name             String   @db.VarChar(255)
+  totalWorkingDays Int      @map("total_working_days")
+  steps            Json     @default("[]")
+  defaultChecklist Json     @default("[]") @map("default_checklist")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  tasks Task[]
+
+  @@map("procedures")
+}
+
+model Task {
+  id                     String       @id @default(uuid()) @db.Uuid
+  seqNo                  Int          @unique @default(autoincrement()) @map("seq_no")
+  code                   String       @unique @db.VarChar(20)
+  parentTaskId           String?      @map("parent_task_id") @db.Uuid
+  title                  String       @db.VarChar(500)
+  type                   TaskType     @default(CHI_DAO)
+  source                 TaskSource   @default(TP_ASSIGN)
+  docInNo                String?      @map("doc_in_no") @db.VarChar(120)
+  oneStopCode            String?      @map("one_stop_code") @db.VarChar(120)
+  orgName                String?      @map("org_name") @db.VarChar(255)
+  mineId                 String?      @map("mine_id") @db.Uuid
+  procedureId            String?      @map("procedure_id") @db.Uuid
+  currentStepIndex       Int          @default(0) @map("current_step_index")
+  ownerId                String       @map("owner_id") @db.Uuid
+  createdById            String?      @map("created_by_id") @db.Uuid
+  coOwnerIds             String[]     @default([]) @map("co_owner_ids") @db.Uuid
+  watcherIds             String[]     @default([]) @map("watcher_ids") @db.Uuid
+  teamId                 String?      @map("team_id") @db.Uuid
+  priority               TaskPriority @default(NORMAL)
+  startDate              DateTime     @default(now()) @map("start_date")
+  dueDate                DateTime     @map("due_date")
+  status                 TaskStatus   @default(NOT_STARTED)
+  progressPct            Int          @default(0) @map("progress_pct")
+  hasBlocker             Boolean      @default(false) @map("has_blocker")
+  blockerNote            String?      @map("blocker_note")
+  lastProgressUpdatedAt  DateTime?    @map("last_progress_updated_at")
+  reportSubmittedAt      DateTime?    @map("report_submitted_at")
+  completedAt            DateTime?    @map("completed_at")
+  ttNote                 String?      @map("tt_note")
+  tpNote                 String?      @map("tp_note")
+  qualityRating          Int?         @map("quality_rating")
+  returnedCount          Int          @default(0) @map("returned_count")
+  checklist              Json         @default("[]")
+  repeatRule             String?      @map("repeat_rule") @db.VarChar(100)
+  cancelReason           String?      @map("cancel_reason")
+  createdAt              DateTime     @default(now()) @map("created_at")
+  updatedAt              DateTime     @updatedAt @map("updated_at")
+
+  parentTask Task?           @relation("SubTasks", fields: [parentTaskId], references: [id])
+  subTasks   Task[]          @relation("SubTasks")
+  owner      User            @relation("TaskOwner", fields: [ownerId], references: [id])
+  createdBy  User?           @relation("TaskCreator", fields: [createdById], references: [id])
+  team       Team?           @relation(fields: [teamId], references: [id])
+  procedure  Procedure?      @relation(fields: [procedureId], references: [id])
+  mine       Mine?           @relation(fields: [mineId], references: [id])
+  pauses     TaskPause[]
+  resultDocs TaskResultDoc[]
+  logs       TaskLog[]
+  schedules  Schedule[]
+
+  @@index([ownerId])
+  @@index([teamId])
+  @@index([status])
+  @@index([dueDate])
+  @@map("tasks")
+}
+
+model TaskPause {
+  id                String    @id @default(uuid()) @db.Uuid
+  taskId            String    @map("task_id") @db.Uuid
+  startedAt         DateTime  @default(now()) @map("started_at")
+  resumedAt         DateTime? @map("resumed_at")
+  reason            String
+  docNo             String    @map("doc_no") @db.VarChar(120)
+  pausedDaysApplied Int?      @map("paused_days_applied")
+  createdById       String    @map("created_by") @db.Uuid
+
+  task      Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdBy User @relation(fields: [createdById], references: [id])
+
+  @@map("task_pauses")
+}
+
+model TaskResultDoc {
+  id            String          @id @default(uuid()) @db.Uuid
+  taskId        String          @map("task_id") @db.Uuid
+  docNo         String          @map("doc_no") @db.VarChar(120)
+  docDate       DateTime        @map("doc_date")
+  summary       String          @db.VarChar(500)
+  eofficeStatus ResultDocStatus @map("eoffice_status")
+  createdAt     DateTime        @default(now()) @map("created_at")
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@map("task_result_docs")
+}
+
+model TaskLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  taskId       String   @map("task_id") @db.Uuid
+  actorId      String   @map("actor_id") @db.Uuid
+  onBehalfOfTp Boolean  @default(false) @map("on_behalf_of_tp")
+  logType      LogType  @map("log_type")
+  content      String
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  task  Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actor User @relation(fields: [actorId], references: [id])
+
+  @@index([taskId, createdAt])
+  @@map("task_logs")
+}
+
+model Mine {
+  id               String    @id @default(uuid()) @db.Uuid
+  name             String    @db.VarChar(255)
+  mineralType      String    @map("mineral_type") @db.VarChar(120)
+  commune          String    @db.VarChar(200)
+  areaHa           Float?    @map("area_ha")
+  coordsVn2000     String?   @map("coords_vn2000")
+  companyName      String?   @map("company_name") @db.VarChar(255)
+  licenseNo        String?   @map("license_no") @db.VarChar(120)
+  issuer           String?   @db.VarChar(150)
+  issueDate        DateTime? @map("issue_date")
+  expiryDate       DateTime? @map("expiry_date")
+  reserveTotal     String?   @map("reserve_total") @db.VarChar(120)
+  reserveRemaining String?   @map("reserve_remaining") @db.VarChar(120)
+  capacityYear     String?   @map("capacity_year") @db.VarChar(120)
+  grantMethod      String?   @map("grant_method") @db.VarChar(120)
+  status           String    @default("DANG_HOAT_DONG") @db.VarChar(60)
+  ownerId          String?   @map("owner_id") @db.Uuid
+  updatedById      String?   @map("updated_by") @db.Uuid
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  history          Json      @default("[]")
+  isDeleted        Boolean   @default(false) @map("is_deleted")
+
+  owner     User?  @relation("MineOwner", fields: [ownerId], references: [id])
+  updatedBy User?  @relation("MineUpdater", fields: [updatedById], references: [id])
+  tasks     Task[]
+
+  @@map("mines")
+}
+
+model Schedule {
+  id                     String       @id @default(uuid()) @db.Uuid
+  userId                 String       @map("user_id") @db.Uuid
+  weekStartDate          DateTime     @map("week_start_date") @db.Date
+  dayOfWeek              Int          @map("day_of_week")
+  slot                   ScheduleSlot
+  type                   String       @db.VarChar(60)
+  content                String
+  taskId                 String?      @map("task_id") @db.Uuid
+  isModifiedAfterApproval Boolean     @default(false) @map("is_modified_after_approval")
+  updatedAt              DateTime     @updatedAt @map("updated_at")
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  task Task? @relation(fields: [taskId], references: [id])
+
+  @@unique([userId, weekStartDate, dayOfWeek, slot])
+  @@map("schedules")
+}
+
+model ScheduleWeek {
+  weekStartDate DateTime  @id @map("week_start_date") @db.Date
+  isApproved    Boolean   @default(false) @map("is_approved")
+  approvedById  String?   @map("approved_by") @db.Uuid
+  approvedAt    DateTime? @map("approved_at")
+  onBehalfOfTp  Boolean   @default(false) @map("on_behalf_of_tp")
+
+  approvedBy User? @relation("ScheduleApprover", fields: [approvedById], references: [id])
+
+  @@map("schedule_weeks")
+}
+
+model Delegation {
+  id          String           @id @default(uuid()) @db.Uuid
+  delegatorId String           @map("delegator_id") @db.Uuid
+  delegateeId String           @map("delegatee_id") @db.Uuid
+  startsAt    DateTime         @map("starts_at")
+  endsAt      DateTime         @map("ends_at")
+  reason      String
+  permissions Json             @default("{}")
+  status      DelegationStatus @default(ACTIVE)
+  revokedAt   DateTime?        @map("revoked_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  delegator User @relation("Delegator", fields: [delegatorId], references: [id])
+  delegatee User @relation("Delegatee", fields: [delegateeId], references: [id])
+
+  @@map("delegations")
+}
+
+model EofficeColumnMapping {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @db.VarChar(150)
+  mappingJson Json     @map("mapping_json")
+  isDefault   Boolean  @default(false) @map("is_default")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("eoffice_column_mappings")
+}
+
+model Holiday {
+  holidayDate DateTime @id @map("holiday_date") @db.Date
+  name        String   @db.VarChar(150)
+  year        Int
+
+  @@map("holidays")
+}
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  title     String   @db.VarChar(255)
+  body      String
+  link      String?  @db.VarChar(255)
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model OutboxMessage {
+  id          String    @id @default(uuid()) @db.Uuid
+  channel     String    @db.VarChar(20)
+  recipient   String    @db.VarChar(180)
+  subject     String?   @db.VarChar(255)
+  payload     Json
+  status      String    @default("PENDING") @db.VarChar(20)
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  scheduledAt DateTime  @default(now()) @map("scheduled_at")
+  sentAt      DateTime? @map("sent_at")
+
+  @@map("outbox_messages")
+}
+
+/**
+ * Append-only immutable security & workflow audit log (PRD M01).
+ * Application layer strictly permits INSERT and SELECT only.
+ */
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  actorId      String?  @map("actor_id") @db.Uuid
+  actorRole    String?  @map("actor_role") @db.VarChar(20)
+  onBehalfOfTp Boolean  @default(false) @map("on_behalf_of_tp")
+  action       String   @db.VarChar(100)
+  resourceType String   @map("resource_type") @db.VarChar(60)
+  resourceId   String?  @map("resource_id") @db.VarChar(100)
+  outcome      String   @db.VarChar(20)
+  reason       String?
+  ipAddress    String?  @map("ip_address") @db.VarChar(64)
+  metadata     Json     @default("{}")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([createdAt])
+  @@index([actorId])
+  @@index([outcome])
+  @@map("audit_logs")
+}

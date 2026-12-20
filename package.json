@@ -1,0 +1,25 @@
+{
+  "name": "qlcv-phong-dcks",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Phần mềm Quản lý công việc nội bộ (QLCV) – Phòng Địa chất và Khoáng sản, Sở Công Thương tỉnh Thanh Hóa",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @qlcv/api dev",
+    "dev:web": "pnpm --filter @qlcv/web dev",
+    "build": "pnpm --filter @qlcv/shared build && pnpm --filter @qlcv/api build && pnpm --filter @qlcv/web build",
+    "build:shared": "pnpm --filter @qlcv/shared build",
+    "build:api": "pnpm --filter @qlcv/api build",
+    "build:web": "pnpm --filter @qlcv/web build",
+    "db:generate": "pnpm --filter @qlcv/api prisma:generate",
+    "db:migrate": "pnpm --filter @qlcv/api prisma:migrate",
+    "db:push": "pnpm --filter @qlcv/api prisma:push",
+    "db:seed": "pnpm --filter @qlcv/api prisma:seed",
+    "test:api": "pnpm --filter @qlcv/api test",
+    "test:shared": "pnpm --filter @qlcv/shared test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

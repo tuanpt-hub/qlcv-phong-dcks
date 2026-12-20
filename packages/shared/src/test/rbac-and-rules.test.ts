@@ -1,0 +1,116 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ActorContext,
+  canDo,
+  canViewTask,
+  computeQuickUpdateColor,
+  computeTaskVisualState,
+  resolveReportTargetStatus,
+  validatePasswordStrength,
+} from '../index';
+
+describe('Shared RBAC & Workflow Rules (PRD v2.0)', () => {
+  const tp: ActorContext = { id: 'u-tp', systemRole: 'TP', ledTeamIds: ['t1', 't2'], memberTeamIds: ['t1', 't2'] };
+  const pp: ActorContext = { id: 'u-pp', systemRole: 'PP', ledTeamIds: ['t3'], memberTeamIds: ['t3'] };
+  const ppDel: ActorContext = {
+    id: 'u-pp',
+    systemRole: 'PP',
+    ledTeamIds: ['t3'],
+    memberTeamIds: ['t3'],
+    activeDelegation: {
+      id: 'd1',
+      delegatorId: 'u-tp',
+      delegateeId: 'u-pp',
+      startsAt: '2026-12-01T00:00:00Z',
+      endsAt: '2026-12-31T23:59:59Z',
+      reason: 'Đi công tác',
+      permissions: { assign: true, approve: true, schedule: false, reports: true },
+    },
+  };
+  const ttCv: ActorContext = { id: 'u-tt', systemRole: 'CV', ledTeamIds: ['t6'], memberTeamIds: ['t6'] };
+  const cv: ActorContext = { id: 'u-cv', systemRole: 'CV', ledTeamIds: [], memberTeamIds: ['t3'] };
+  const lds: ActorContext = { id: 'u-lds', systemRole: 'LDS', ledTeamIds: [], memberTeamIds: [] };
+
+  it('TC-RBAC-01: PP without delegation cannot assign_any or approve_tp, but can approve_tt for own led team', () => {
+    assert.equal(canDo(pp, 'assign_any').allowed, false);
+    assert.equal(canDo(pp, 'approve_tp').allowed, false);
+    assert.equal(canDo(pp, 'approve_tt', { teamId: 't3', teamLeaderId: 'u-pp' }).allowed, true);
+    assert.equal(canDo(pp, 'approve_tt', { teamId: 't4', teamLeaderId: 'u-other' }).allowed, false);
+  });
+
+  it('TC-RBAC-02: PP_DEL respects checked permissions and is hard-blocked from sub-delegation, admin, leader change, cancel', () => {
+    assert.equal(canDo(ppDel, 'assign_any').allowed, true);
+    assert.equal(canDo(ppDel, 'approve_tp').allowed, true);
+    assert.equal(canDo(ppDel, 'approve_schedule').allowed, false);
+    assert.equal(canDo(ppDel, 'manage_delegation').allowed, false);
+    assert.equal(canDo(ppDel, 'admin_system').allowed, false);
+    assert.equal(canDo(ppDel, 'change_team_leader').allowed, false);
+    assert.equal(canDo(ppDel, 'cancel_task').allowed, false);
+  });
+
+  it('TC-RBAC-03: TT cannot assign outside team or approve other team', () => {
+    assert.equal(
+      canDo(ttCv, 'assign_in_team', { teamId: 't6', teamMemberIds: ['u-tt', 'u-m1'], targetAssigneeId: 'u-m1' }).allowed,
+      true,
+    );
+    assert.equal(
+      canDo(ttCv, 'assign_in_team', { teamId: 't6', teamMemberIds: ['u-tt', 'u-m1'], targetAssigneeId: 'u-outsider' }).allowed,
+      false,
+    );
+    assert.equal(canDo(ttCv, 'approve_tt', { teamId: 't3' }).allowed, false);
+  });
+
+  it('TC-RBAC-04: CV visibility & co-owner restrictions', () => {
+    assert.equal(canViewTask(cv, { ownerId: 'u-cv', coOwnerIds: [], watcherIds: [], teamId: 't3' }), true);
+    assert.equal(canViewTask(cv, { ownerId: 'u-other', coOwnerIds: ['u-cv'], watcherIds: [], teamId: 't3' }), true);
+    assert.equal(canViewTask(cv, { ownerId: 'u-other', coOwnerIds: [], watcherIds: [], teamId: 't3' }), false);
+    assert.equal(canDo(cv, 'report_complete', { ownerId: 'u-other', coOwnerIds: ['u-cv'] }).allowed, false);
+    assert.equal(canDo(cv, 'report_complete', { ownerId: 'u-cv' }).allowed, true);
+  });
+
+  it('TC-RBAC-05: LDS is strictly read-only + give_lds_directive', () => {
+    assert.equal(canDo(lds, 'give_lds_directive').allowed, true);
+    assert.equal(canDo(lds, 'self_create_task').allowed, false);
+    assert.equal(canDo(lds, 'edit_mine').allowed, false);
+    assert.equal(canDo(lds, 'approve_tp').allowed, false);
+    assert.equal(canViewTask(lds, { ownerId: 'u-cv', coOwnerIds: [], watcherIds: [], teamId: 't3' }), true);
+  });
+
+  it('TC-FLOW-01 & 02: 2-level approval routing skips WAIT_TT when TP leads team or PP owns task', () => {
+    assert.equal(
+      resolveReportTargetStatus({ ownerId: 'u-cv', ownerRole: 'CV', teamId: 't1', teamLeaderId: 'u-tp', teamLeaderRole: 'TP' }),
+      'WAIT_TP',
+    );
+    assert.equal(
+      resolveReportTargetStatus({ ownerId: 'u-cv', ownerRole: 'CV', teamId: 't3', teamLeaderId: 'u-pp', teamLeaderRole: 'PP' }),
+      'WAIT_TT',
+    );
+    assert.equal(
+      resolveReportTargetStatus({ ownerId: 'u-pp', ownerRole: 'PP', teamId: 't3', teamLeaderId: 'u-pp', teamLeaderRole: 'PP' }),
+      'WAIT_TP',
+    );
+    assert.equal(
+      resolveReportTargetStatus({ ownerId: 'u-cv', ownerRole: 'CV', teamId: null, teamLeaderId: null, teamLeaderRole: null }),
+      'WAIT_TP',
+    );
+  });
+
+  it('TC-QU-01 & 7-color visual state + TK-03 password policy', () => {
+    const ref = new Date('2026-12-20T09:00:00+07:00');
+    assert.equal(computeQuickUpdateColor('2026-12-20T08:00:00+07:00', ref), 'GREEN');
+    assert.equal(computeQuickUpdateColor('2026-12-19T16:00:00+07:00', ref), 'YELLOW');
+    assert.equal(computeQuickUpdateColor('2026-12-18T16:00:00+07:00', ref), 'RED');
+    assert.equal(computeQuickUpdateColor(null, ref), 'RED');
+
+    assert.equal(computeTaskVisualState({ status: 'IN_PROGRESS', dueDate: '2026-12-19T17:00:00+07:00' }, ref), 'OVERDUE');
+    assert.equal(computeTaskVisualState({ status: 'IN_PROGRESS', dueDate: '2026-12-22T17:00:00+07:00' }, ref), 'DUE_SOON');
+    assert.equal(computeTaskVisualState({ status: 'IN_PROGRESS', dueDate: '2026-12-28T17:00:00+07:00' }, ref), 'ON_TRACK');
+    assert.equal(computeTaskVisualState({ status: 'PAUSED', dueDate: '2026-12-10T17:00:00+07:00' }, ref), 'PAUSED');
+    assert.equal(computeTaskVisualState({ status: 'COMPLETED', dueDate: '2026-12-10T17:00:00+07:00' }, ref), 'COMPLETED');
+
+    assert.equal(validatePasswordStrength('weak').valid, false);
+    assert.equal(validatePasswordStrength('Dcks@2026').valid, true);
+    assert.equal(canDo(tp, 'admin_system').allowed, true);
+  });
+});

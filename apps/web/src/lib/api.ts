@@ -1,0 +1,190 @@
+import type {
+  ActiveDelegation,
+  EffectiveRoleBadge,
+  QuickUpdateColor,
+  SystemRole,
+  TaskPriority,
+  TaskStatus,
+  TaskType,
+  TaskVisualState,
+} from '@qlcv/shared';
+
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
+
+const TOKEN_KEY = 'qlcv_dcks_jwt';
+
+export function getStoredToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token: string | null) {
+  if (typeof window === 'undefined') return;
+  if (token) window.localStorage.setItem(TOKEN_KEY, token);
+  else window.localStorage.removeItem(TOKEN_KEY);
+}
+
+export interface ApiUser {
+  id: string;
+  username: string;
+  fullName: string;
+  email: string;
+  officialTitle: string;
+  areaSummary: string | null;
+  themePref: string;
+  systemRole: SystemRole;
+  effectiveRole: EffectiveRoleBadge;
+  ledTeamIds: string[];
+  memberTeamIds: string[];
+  activeDelegation: ActiveDelegation | null;
+}
+
+export interface StaffMember {
+  id: string;
+  username: string;
+  fullName: string;
+  email: string;
+  systemRole: SystemRole;
+  officialTitle: string;
+  areaSummary: string | null;
+  ledTeamIds: string[];
+  ledTeamNames: string[];
+  memberTeamIds: string[];
+}
+
+export interface TeamItem {
+  id: string;
+  name: string;
+  type: 'REGULAR' | 'PROJECT';
+  description: string | null;
+  leaderId: string;
+  leader: { id: string; fullName: string; officialTitle: string; systemRole: SystemRole };
+  memberIds: string[];
+  members: Array<{ id: string; fullName: string; officialTitle: string; systemRole: SystemRole }>;
+  progressPct: number;
+}
+
+export interface TaskItem {
+  id: string;
+  code: string;
+  title: string;
+  type: TaskType;
+  source: string;
+  priority: TaskPriority;
+  docInNo: string | null;
+  oneStopCode: string | null;
+  orgName: string | null;
+  ownerId: string;
+  coOwnerIds: string[];
+  watcherIds: string[];
+  teamId: string | null;
+  startDate: string;
+  dueDate: string;
+  status: TaskStatus;
+  visualState: TaskVisualState;
+  quickUpdateColor: QuickUpdateColor;
+  daysRemaining?: number;
+  progressPct: number;
+  hasBlocker: boolean;
+  blockerNote: string | null;
+  lastProgressUpdatedAt: string | null;
+  reportSubmittedAt: string | null;
+  completedAt: string | null;
+  ttNote: string | null;
+  tpNote: string | null;
+  qualityRating: number | null;
+  returnedCount: number;
+  checklist: Array<{ id: string; text: string; done: boolean }>;
+  owner: {
+    id: string;
+    username: string;
+    fullName: string;
+    officialTitle: string;
+    systemRole: SystemRole;
+  };
+  team: {
+    id: string;
+    name: string;
+    leaderId: string;
+    leader: { id: string; fullName: string; systemRole: SystemRole };
+  } | null;
+  resultDocs: Array<{
+    id: string;
+    docNo: string;
+    docDate: string;
+    summary: string;
+    eofficeStatus: 'SUBMITTED_LDS' | 'ISSUED';
+  }>;
+  logs: Array<{
+    id: string;
+    logType: string;
+    content: string;
+    onBehalfOfTp: boolean;
+    createdAt: string;
+    actor: { id: string; fullName: string; officialTitle: string; systemRole: SystemRole };
+  }>;
+}
+
+export class ApiError extends Error {
+  status: number;
+  regulationRef?: string;
+  constructor(message: string, status: number, regulationRef?: string) {
+    super(message);
+    this.status = status;
+    this.regulationRef = regulationRef;
+  }
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  const token = getStoredToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!res.ok) {
+    let payload: any = {};
+    try {
+      payload = await res.json();
+    } catch {
+      // ignore non-json
+    }
+    const msg =
+      (Array.isArray(payload?.message) ? payload.message[0] : payload?.message) ??
+      `Lỗi hệ thống (HTTP ${res.status})`;
+    throw new ApiError(msg, res.status, payload?.regulationRef);
+  }
+
+  return res.json() as Promise<T>;
+}
+
+export async function downloadExcelExport(queryString: string): Promise<void> {
+  const token = getStoredToken();
+  const res = await fetch(`${API_BASE}/views/tasks/export.xlsx${queryString}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) {
+    throw new ApiError('Không thể xuất tệp Excel.', res.status);
+  }
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `QLCV_Phong_DCKS_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}

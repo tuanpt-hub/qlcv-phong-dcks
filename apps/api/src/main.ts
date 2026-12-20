@@ -1,0 +1,36 @@
+import 'reflect-metadata';
+import { NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule);
+  app.setGlobalPrefix('api');
+
+  const corsOrigins = (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
+    .split(',')
+    .map((o) => o.trim());
+
+  app.enableCors({
+    origin: corsOrigins,
+    credentials: true,
+  });
+
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('QLCV Phòng Địa chất và Khoáng sản – API')
+    .setDescription(
+      'Backend NestJS + PostgreSQL (PRD v2.0 – Sprint 1: M01 Auth/RBAC/Audit, M02 Core Tasks & Workflow, M03 Views/Quick Update/Excel)',
+    )
+    .setVersion('2.0.0')
+    .addBearerAuth()
+    .build();
+
+  const doc = SwaggerModule.createDocument(app, swaggerConfig);
+  SwaggerModule.setup('api/docs', app, doc);
+
+  const port = Number(process.env.API_PORT ?? 4000);
+  await app.listen(port);
+  console.log(`QLCV API running at http://localhost:${port}/api (Swagger: /api/docs)`);
+}
+
+bootstrap();
