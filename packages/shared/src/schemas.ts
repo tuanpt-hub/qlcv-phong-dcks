@@ -192,3 +192,79 @@ export const CreateDelegationSchema = z.object({
 });
 export type CreateDelegationInput = z.infer<typeof CreateDelegationSchema>;
 
+// ========================
+// SPRINT 3: M07 TTHC Engine & Pause Clock
+// ========================
+export const ProcedureStepSchema = z.object({
+  order: z.number().int().min(1),
+  name: z.string().trim().min(2).max(255),
+  workingDays: z.number().int().min(1).max(180),
+});
+
+export const UpsertProcedureSchema = z.object({
+  name: z.string().trim().min(3).max(255),
+  steps: z.array(ProcedureStepSchema).min(1),
+  defaultChecklist: z.array(ChecklistItemSchema).default([]),
+});
+
+export const UpsertHolidaySchema = z.object({
+  holidayDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày lễ phải theo định dạng YYYY-MM-DD'),
+  name: z.string().trim().min(2).max(150),
+});
+
+export const MoveTthcStepSchema = z.object({
+  stepIndex: z.number().int().min(0),
+  note: z.string().max(1000).optional().nullable(),
+});
+
+export const PauseTaskSchema = z.object({
+  docNo: z.string().trim().min(2, 'Bắt buộc nhập số, ký hiệu văn bản tạm dừng/bổ sung hồ sơ').max(120),
+  reason: z.string().trim().min(3, 'Bắt buộc nhập lý do tạm dừng đồng hồ').max(1000),
+  startedAt: z.string().optional().nullable(),
+});
+export type PauseTaskInput = z.infer<typeof PauseTaskSchema>;
+
+export const ResumeTaskSchema = z.object({
+  resumedAt: z.string().optional().nullable(),
+  note: z.string().max(1000).optional().nullable(),
+});
+
+// ========================
+// SPRINT 3: M08 Working Groups (Tổ công tác)
+// ========================
+export const TeamMilestoneSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().min(2).max(255),
+  dueDate: z.string().min(8),
+  done: z.boolean().default(false),
+});
+export type TeamMilestone = z.infer<typeof TeamMilestoneSchema>;
+
+export const CreateTeamSchema = z.object({
+  name: z.string().trim().min(3, 'Tên Tổ công tác tối thiểu 3 ký tự').max(200),
+  type: z.enum(['REGULAR', 'PROJECT']).default('PROJECT'),
+  description: z.string().trim().max(1000).optional().nullable(),
+  leaderId: z.string().uuid('Bắt buộc chỉ định Tổ trưởng'),
+  coordinatorId: z.string().uuid().optional().nullable(),
+  memberIds: z.array(z.string().uuid()).default([]),
+  startDate: z.string().optional().nullable(),
+  endDate: z.string().optional().nullable(),
+  milestones: z.array(TeamMilestoneSchema).default([]),
+});
+export type CreateTeamInput = z.infer<typeof CreateTeamSchema>;
+
+export const UpdateTeamSchema = z.object({
+  name: z.string().trim().min(3).max(200).optional(),
+  type: z.enum(['REGULAR', 'PROJECT']).optional(),
+  description: z.string().trim().max(1000).nullable().optional(),
+  leaderId: z.string().uuid().optional(),
+  coordinatorId: z.string().uuid().nullable().optional(),
+  memberIds: z.array(z.string().uuid()).optional(),
+  progressPct: z.number().int().min(0).max(100).optional(),
+  startDate: z.string().nullable().optional(),
+  endDate: z.string().nullable().optional(),
+  milestones: z.array(TeamMilestoneSchema).optional(),
+});
+export type UpdateTeamInput = z.infer<typeof UpdateTeamSchema>;
+
+

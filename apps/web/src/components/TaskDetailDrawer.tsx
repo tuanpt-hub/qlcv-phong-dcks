@@ -5,7 +5,7 @@ import { canDo, toVietnamDateKey, VISUAL_STATE_META } from '@qlcv/shared';
 import { apiFetch, TaskItem } from '@/lib/api';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
-import { IconCheck, IconFileText, IconStar, IconX } from './Icons';
+import { IconCheck, IconFileText, IconPause, IconPlay, IconStar, IconX } from './Icons';
 
 interface TaskDetailDrawerProps {
   task: TaskItem | null;
@@ -22,6 +22,11 @@ export function TaskDetailDrawer({
   const { theme } = useTheme();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Pause clock form (M07)
+  const [showPauseForm, setShowPauseForm] = useState(false);
+  const [pauseDocNo, setPauseDocNo] = useState('');
+  const [pauseReason, setPauseReason] = useState('');
 
   // Report Complete form (eOffice doc numbers — no file upload per PRD)
   const [docNo, setDocNo] = useState('');
@@ -233,6 +238,114 @@ export function TaskDetailDrawer({
             </div>
           )}
         </div>
+
+        {/* M07 Pause / Resume Clock Controls */}
+        {canEdit &&
+          (task.status === 'IN_PROGRESS' || task.status === 'NOT_STARTED') && (
+            <div className="space-y-2">
+              {!showPauseForm ? (
+                <button
+                  type="button"
+                  onClick={() => setShowPauseForm(true)}
+                  className="px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-1.5 cursor-pointer"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <IconPause size={14} /> Tạm dừng đồng hồ (chờ bổ sung / ý kiến)
+                </button>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    runAction(async () => {
+                      await apiFetch(`/tthc/tasks/${task.id}/pause`, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          docNo: pauseDocNo,
+                          reason: pauseReason,
+                        }),
+                      });
+                      setShowPauseForm(false);
+                      setPauseDocNo('');
+                      setPauseReason('');
+                      return apiFetch<TaskItem>(`/tasks/${task.id}`);
+                    });
+                  }}
+                  className="p-3.5 rounded-xl border space-y-2.5"
+                  style={{
+                    backgroundColor: 'var(--bg-subtle)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <div className="text-xs font-bold">
+                    Tạm dừng đồng hồ ({task.type === 'TTHC' ? 'lùi theo ngày làm việc' : 'lùi theo ngày lịch'})
+                  </div>
+                  <input
+                    required
+                    value={pauseDocNo}
+                    onChange={(e) => setPauseDocNo(e.target.value)}
+                    placeholder="Số, ký hiệu văn bản tạm dừng *"
+                    className="w-full px-3 py-1.5 rounded-lg border text-sm"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  />
+                  <input
+                    required
+                    value={pauseReason}
+                    onChange={(e) => setPauseReason(e.target.value)}
+                    placeholder="Lý do tạm dừng đồng hồ *"
+                    className="w-full px-3 py-1.5 rounded-lg border text-sm"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowPauseForm(false)}
+                      className="px-3 py-1.5 rounded-lg border text-xs cursor-pointer"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold btn-accent cursor-pointer"
+                    >
+                      Xác nhận tạm dừng
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
+        {canEdit && task.status === 'PAUSED' && (
+          <div className="p-3.5 rounded-xl border border-slate-500/40 bg-slate-500/10 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs sm:text-sm font-medium">
+              Nhiệm vụ đang <strong>Tạm dừng đồng hồ</strong> (không tính quá hạn).
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                runAction(async () => {
+                  await apiFetch(`/tthc/tasks/${task.id}/resume`, {
+                    method: 'POST',
+                    body: JSON.stringify({}),
+                  });
+                  return apiFetch<TaskItem>(`/tasks/${task.id}`);
+                })
+              }
+              className="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold btn-accent flex items-center gap-1.5 cursor-pointer"
+            >
+              <IconPlay size={14} /> Tiếp tục đồng hồ (Tự lùi hạn)
+            </button>
+          </div>
+        )}
 
         {/* Checklist */}
         {checklist.length > 0 && (

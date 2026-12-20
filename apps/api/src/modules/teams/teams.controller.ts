@@ -1,62 +1,58 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { canViewTeam } from '@qlcv/shared';
+import { Request } from 'express';
 import {
   AuthenticatedUser,
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { PrismaService } from '../../common/prisma/prisma.service';
+import { TeamsService } from './teams.service';
 
-@ApiTags('Teams (Scoped M01/M08)')
+@ApiTags('Working Groups – Tổ công tác (M08)')
 @ApiBearerAuth()
 @Controller('teams')
 @UseGuards(JwtAuthGuard)
 export class TeamsController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly teamsService: TeamsService) {}
 
   @Get()
   async listScopedTeams(@CurrentUser() user: AuthenticatedUser) {
-    const teams = await this.prisma.team.findMany({
-      where: { isArchived: false },
-      orderBy: { name: 'asc' },
-      include: {
-        leader: {
-          select: { id: true, fullName: true, officialTitle: true, systemRole: true },
-        },
-        coordinator: {
-          select: { id: true, fullName: true, officialTitle: true },
-        },
-        members: {
-          include: {
-            user: {
-              select: { id: true, fullName: true, officialTitle: true, systemRole: true },
-            },
-          },
-        },
-      },
-    });
+    return this.teamsService.listScoped(user);
+  }
 
-    // Strict server-side visibility filtering per PRD v2.0 Section 3.1
-    return teams
-      .filter((t) =>
-        canViewTeam(user, {
-          id: t.id,
-          leaderId: t.leaderId,
-          memberIds: t.members.map((m) => m.userId),
-        }),
-      )
-      .map((t) => ({
-        id: t.id,
-        name: t.name,
-        type: t.type,
-        description: t.description,
-        leaderId: t.leaderId,
-        leader: t.leader,
-        coordinator: t.coordinator,
-        progressPct: t.progressPct,
-        memberIds: t.members.map((m) => m.userId),
-        members: t.members.map((m) => m.user),
-      }));
+  @Get(':id')
+  async getTeamDetail(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.teamsService.getDetail(user, id);
+  }
+
+  @Post()
+  async createTeam(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: unknown,
+    @Req() req: Request,
+  ) {
+    return this.teamsService.create(user, body, req.ip);
+  }
+
+  @Patch(':id')
+  async updateTeam(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Req() req: Request,
+  ) {
+    return this.teamsService.update(user, id, body, req.ip);
   }
 }

@@ -188,3 +188,31 @@ export const IconPrinter = ({ size, className }: IconProps) => (
     <rect x="6" y="14" width="12" height="8" />
   </svg>
 );
+
+export const IconLayers = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <polygon points="12 2 2 7 12 12 22 7 12 2" />
+    <polyline points="2 17 12 22 22 17" />
+    <polyline points="2 12 12 17 22 12" />
+  </svg>
+);
+
+export const IconPause = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <rect x="6" y="4" width="4" height="16" rx="1" />
+    <rect x="14" y="4" width="4" height="16" rx="1" />
+  </svg>
+);
+
+export const IconPlay = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <polygon points="6 4 20 12 6 20 6 4" />
+  </svg>
+);
+
+export const IconEdit = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+  </svg>
+);

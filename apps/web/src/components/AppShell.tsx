@@ -11,6 +11,7 @@ import {
   IconClockZap,
   IconDashboard,
   IconKey,
+  IconLayers,
   IconList,
   IconLogout,
   IconMoon,
@@ -19,6 +20,7 @@ import {
   IconSun,
   IconUpload,
   IconUserCheck,
+  IconUsers,
 } from './Icons';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -79,6 +81,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           { href: '/quick-update', label: 'Cập nhật nhanh 16h30', icon: IconClockZap },
         ]
       : []),
+    { href: '/tthc', label: 'Hồ sơ TTHC', icon: IconLayers },
+    { href: '/teams', label: 'Tổ công tác', icon: IconUsers },
     ...(canImportEoffice
       ? [{ href: '/eoffice-import', label: 'Nhập từ eOffice', icon: IconUpload }]
       : []),

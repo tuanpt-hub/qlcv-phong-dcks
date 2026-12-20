@@ -24,8 +24,12 @@
 - [x] **M06 – Ủy quyền điều hành có thời hạn (Điều 5.7):** Chỉ Trưởng phòng được thiết lập/hủy; khóa cứng chỉ ủy quyền cho Phó Trưởng phòng; phân quyền chi tiết 4 nhóm; gắn nhãn `on_behalf_of_tp`; chặn cứng ủy quyền tiếp và thu hồi hiệu lực ngay lập tức trên mọi API.
 - [x] **Kiểm thử tự động:** 7/7 unit test `@qlcv/shared` + **10/10 E2E API test trên PostgreSQL 16** (Sprint 1 + Sprint 2).
 
-### Các Sprint tiếp theo
-- [ ] **Sprint 3 (`M07`, `M08`):** Động cơ quy trình TTHC & Tạm dừng đồng hồ tự lùi hạn ngày làm việc, Quản lý Tổ công tác (8 chế độ xem + CRUD Tổ).
+### Sprint 3 — Hoàn thành (`M07`, `M08`)
+- [x] **M07 – Động cơ Quy trình TTHC & Tạm dừng đồng hồ:** Bộ tính ngày làm việc (`working-days.ts` trừ T7, CN & bảng `holidays`), tính hạn từng bước TTHC tự động, cảnh báo kiểm tra thành phần 02 ngày lịch (Điều 10.1), bảng Kanban TTHC chuyển bước, tạm dừng đồng hồ (bắt buộc số VB + lý do) và tiếp tục tự động cộng lùi hạn đúng ngày làm việc (`TC-CLOCK-01`).
+- [x] **M08 – Quản lý Tổ công tác (Phụ lục III & Điều 7):** Tạo Tổ mới (TP), chỉnh sửa thông tin/thành viên/tiến độ/mốc (TP & đúng Tổ trưởng; khóa cứng chỉ TP được đổi Tổ trưởng), giao việc khóa phạm vi thành viên Tổ và đủ **8 chế độ xem** (*Theo tuần, Gantt & Mốc, Chờ TT duyệt, Danh sách, Kanban, Dòng hoạt động, Lịch tuần Tổ, Thành viên*).
+- [x] **Kiểm thử tự động:** **8/8** unit test `@qlcv/shared` + **12/12** E2E API test trên PostgreSQL 16 (Sprint 1 + 2 + 3).
+
+### Sprint cuối cùng
 - [ ] **Sprint 4 (`M09`, `M10`):** CSDL Mỏ khoáng sản dùng chung, Báo cáo đánh giá cuối năm (chỉ 3 chức danh chính thức), Cron nhắc việc tự động (App / Email / Zalo ZBS).
 
 ## Hướng dẫn chạy cục bộ (Local Development)

@@ -8,6 +8,7 @@ import { EofficeModule } from './modules/eoffice/eoffice.module';
 import { SchedulesModule } from './modules/schedules/schedules.module';
 import { TasksModule } from './modules/tasks/tasks.module';
 import { TeamsModule } from './modules/teams/teams.module';
+import { TthcModule } from './modules/tthc/tthc.module';
 import { UsersModule } from './modules/users/users.module';
 import { ViewsModule } from './modules/views/views.module';
 
@@ -36,6 +37,7 @@ class HealthController {
     EofficeModule,
     SchedulesModule,
     DelegationsModule,
+    TthcModule,
   ],
   controllers: [HealthController],
 })

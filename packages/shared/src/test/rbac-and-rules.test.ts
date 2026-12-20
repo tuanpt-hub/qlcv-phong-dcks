@@ -2,11 +2,14 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ActorContext,
+  addWorkingDays,
   canDo,
   canViewTask,
   computeQuickUpdateColor,
   computeTaskVisualState,
+  countWorkingDaysBetween,
   resolveReportTargetStatus,
+  toVietnamDateKey,
   validatePasswordStrength,
 } from '../index';
 
@@ -112,5 +115,16 @@ describe('Shared RBAC & Workflow Rules (PRD v2.0)', () => {
     assert.equal(validatePasswordStrength('weak').valid, false);
     assert.equal(validatePasswordStrength('Dcks@2026').valid, true);
     assert.equal(canDo(tp, 'admin_system').allowed, true);
+  });
+
+  it('TC-CLOCK-01: Working-day engine skips Sat/Sun and public holidays accurately', () => {
+    const holidays = new Set(['2027-01-01']); // Friday New Year holiday
+    // Mon 2026-12-28 -> Thu 2027-01-07 spans: Tue 29, Wed 30, Thu 31, (Fri 1/1 holiday), (Sat 2, Sun 3), Mon 4, Tue 5, Wed 6, Thu 7 = 7 working days
+    const paused = countWorkingDaysBetween('2026-12-28T09:00:00+07:00', '2027-01-07T09:00:00+07:00', holidays);
+    assert.equal(paused, 7);
+
+    // Shifting dueDate 2027-01-08 (Fri) forward by 7 working days -> Mon 11, Tue 12, Wed 13, Thu 14, Fri 15, Mon 18, Tue 19 = 2027-01-19
+    const shifted = addWorkingDays('2027-01-08T17:00:00+07:00', paused, holidays);
+    assert.equal(toVietnamDateKey(shifted), '2027-01-19');
   });
 });
