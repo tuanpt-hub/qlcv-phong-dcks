@@ -159,10 +159,19 @@ export const SCHEDULE_TYPES = [
 export type ScheduleType = (typeof SCHEDULE_TYPES)[number];
 
 export const UpsertScheduleSlotSchema = z.object({
+  id: z.string().uuid().optional().nullable(),
+  createNew: z.boolean().optional(),
   userId: z.string().uuid().optional(),
   weekStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày đầu tuần phải theo định dạng YYYY-MM-DD'),
   dayOfWeek: z.number().int().min(0).max(6),
-  slot: z.enum(['AM', 'PM']),
+  slot: z.enum(['AM', 'PM']).optional(),
+  startTime: z
+    .string()
+    .trim()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Giờ bắt đầu phải theo định dạng HH:MM (VD: 08:00, 14:30)')
+    .optional()
+    .nullable()
+    .or(z.literal('')),
   type: z.enum(SCHEDULE_TYPES),
   content: z.string().trim().max(500),
   taskId: z.string().uuid().optional().nullable(),

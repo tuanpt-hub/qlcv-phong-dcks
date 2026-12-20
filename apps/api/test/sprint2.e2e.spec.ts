@@ -207,12 +207,59 @@ describe('Sprint 2 Integration & RBAC Suite (M04 eOffice, M05 Schedules, M06 Del
       .expect(200);
     expect(slotAfter.body.isModifiedAfterApproval).toBe(true);
 
+    // CV adds 2 events on Thursday out of order (10:30 first, then 07:45) -> must sort 07:45 above 10:30
+    const lateSlot = await request(app.getHttpServer())
+      .put('/api/schedules/slot')
+      .set('Authorization', `Bearer ${cv.token}`)
+      .send({
+        createNew: true,
+        weekStartDate: testWeekStart,
+        dayOfWeek: 3,
+        slot: 'AM',
+        startTime: '10:30',
+        type: 'HOP',
+        content: 'Họp rà soát hồ sơ lúc 10h30',
+      })
+      .expect(200);
+    expect(lateSlot.body.startTime).toBe('10:30');
+
+    const earlySlot = await request(app.getHttpServer())
+      .put('/api/schedules/slot')
+      .set('Authorization', `Bearer ${cv.token}`)
+      .send({
+        createNew: true,
+        weekStartDate: testWeekStart,
+        dayOfWeek: 3,
+        slot: 'AM',
+        startTime: '07:45',
+        type: 'KIEM_TRA_THUC_DIA',
+        content: 'Xuất phát kiểm tra thực địa lúc 07h45',
+      })
+      .expect(200);
+    expect(earlySlot.body.startTime).toBe('07:45');
+
     const weekGet = await request(app.getHttpServer())
       .get(`/api/schedules?weekStart=${testWeekStart}`)
       .set('Authorization', `Bearer ${tp.token}`)
       .expect(200);
     expect(weekGet.body.days.length).toBe(7);
     expect(weekGet.body.weekMeta.isApproved).toBe(true);
+    expect(weekGet.body.todayDateKey).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const thuSlots = (weekGet.body.slots as any[]).filter(
+      (s) => s.dayOfWeek === 3 && s.userId === cv.user.id,
+    );
+    expect(thuSlots.map((s) => s.startTime)).toEqual(['07:45', '10:30']);
+
+    // Delete works for owner and blocks LDS
+    const ldsDelBlocked = await request(app.getHttpServer())
+      .delete(`/api/schedules/slot/${lateSlot.body.id}`)
+      .set('Authorization', `Bearer ${lds.token}`);
+    expect(ldsDelBlocked.status).toBe(403);
+
+    await request(app.getHttpServer())
+      .delete(`/api/schedules/slot/${lateSlot.body.id}`)
+      .set('Authorization', `Bearer ${cv.token}`)
+      .expect(200);
   });
 
   it('M06 Delegation (Điều 5.7): blocks CV delegatee, enforces granular delegated perms, blocks sub-delegation, and revokes immediately', async () => {

@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { ScheduleSlot } from '@prisma/client';
 import {
   ApproveScheduleWeekSchema,
@@ -26,6 +30,27 @@ export function getMondayDateKey(dateStr?: string): string {
   return dt.toISOString().slice(0, 10);
 }
 
+/**
+ * Converts a schedule entry's startTime (HH:MM) or AM/PM slot into minutes from 00:00
+ * so earlier events consistently appear above later events.
+ */
+export function scheduleStartMinutes(
+  startTime: string | null | undefined,
+  slot: 'AM' | 'PM',
+): number {
+  if (startTime && /^\d{2}:\d{2}$/.test(startTime)) {
+    const [h, m] = startTime.split(':').map(Number);
+    return h * 60 + m;
+  }
+  return slot === 'AM' ? 8 * 60 : 14 * 60;
+}
+
+const ROLE_DISPLAY_ORDER: Record<string, number> = {
+  TP: 0,
+  PP: 1,
+  CV: 2,
+};
+
 function addUtcDays(dateKey: string, days: number): string {
   const [y, m, d] = dateKey.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));
@@ -40,12 +65,12 @@ export class SchedulesService {
   ) {}
 
   async getWeek(actor: AuthenticatedUser, weekStartQuery?: string) {
+    const todayDateKey = toVietnamDateKey(new Date());
     const weekStartKey = getMondayDateKey(weekStartQuery);
     const weekStartDate = new Date(`${weekStartKey}T00:00:00.000Z`);
     const weekEndKey = addUtcDays(weekStartKey, 6);
-    const weekEndDate = new Date(`${weekEndKey}T23:59:59.999Z`);
 
-    const [weekMeta, staff, slots, dueTasksInWeek, myActiveTasks] =
+    const [weekMeta, rawStaff, rawSlots, dueTasksInWeek, myActiveTasks] =
       await Promise.all([
         this.prisma.scheduleWeek.findUnique({
           where: { weekStartDate },
@@ -55,7 +80,7 @@ export class SchedulesService {
         }),
         this.prisma.user.findMany({
           where: { isActive: true, systemRole: { not: 'LDS' } },
-          orderBy: [{ systemRole: 'asc' }, { fullName: 'asc' }],
+          orderBy: [{ fullName: 'asc' }],
           select: {
             id: true,
             username: true,
@@ -92,10 +117,28 @@ export class SchedulesService {
         }),
       ]);
 
+    // Order staff by official hierarchy: Trưởng phòng -> Phó Trưởng phòng -> Chuyên viên
+    const staff = [...rawStaff].sort((a, b) => {
+      const ra = ROLE_DISPLAY_ORDER[a.systemRole] ?? 9;
+      const rb = ROLE_DISPLAY_ORDER[b.systemRole] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return a.fullName.localeCompare(b.fullName, 'vi');
+    });
+
+    // Sort all schedule entries chronologically (earlier startTime above later startTime)
+    const slots = [...rawSlots].sort((a, b) => {
+      if (a.dayOfWeek !== b.dayOfWeek) return a.dayOfWeek - b.dayOfWeek;
+      const ma = scheduleStartMinutes(a.startTime, a.slot);
+      const mb = scheduleStartMinutes(b.startTime, b.slot);
+      if (ma !== mb) return ma - mb;
+      return a.updatedAt.getTime() - b.updatedAt.getTime();
+    });
+
     const days = Array.from({ length: 7 }, (_, i) => ({
       dayOfWeek: i,
       dateKey: addUtcDays(weekStartKey, i),
-      label: ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật'][i],
+      label: ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'CN'][i],
+      fullLabel: ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ Nhật'][i],
       shortLabel: ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'][i],
     }));
 
@@ -142,6 +185,7 @@ export class SchedulesService {
     }
 
     return {
+      todayDateKey,
       weekStartDate: weekStartKey,
       weekEndDate: weekEndKey,
       days,
@@ -164,7 +208,8 @@ export class SchedulesService {
       myActiveTasks,
       canApprove: canDo(actor, 'approve_schedule').allowed,
       canEditOwn: canDo(actor, 'edit_own_schedule').allowed,
-      deadlineNote: 'Hạn đăng ký lịch tuần: 16h30 Thứ Sáu tuần liền trước (Điều 13.1). Giao ban Phòng: sáng Thứ Hai (Điều 13.2).',
+      deadlineNote:
+        'Hạn lập lịch tuần sau: 16h30 Thứ Sáu (Điều 13.1) · Giao ban sáng Thứ Hai (Điều 13.2) · Sửa sau duyệt gắn nhãn "MỚI" & báo TP',
       _staffCount: staffById.size,
     };
   }
@@ -209,6 +254,20 @@ export class SchedulesService {
     });
     const isModifiedAfterApproval = Boolean(weekMeta?.isApproved);
 
+    const normalizedStartTime =
+      input.startTime && input.startTime.trim().length === 5
+        ? input.startTime.trim()
+        : null;
+
+    // Keep AM/PM slot consistent with explicit startTime when provided
+    let derivedSlot: ScheduleSlot;
+    if (normalizedStartTime) {
+      const hour = Number(normalizedStartTime.slice(0, 2));
+      derivedSlot = hour < 12 ? 'AM' : 'PM';
+    } else {
+      derivedSlot = (input.slot ?? 'AM') as ScheduleSlot;
+    }
+
     const content =
       input.type === 'KHONG_CO_LICH'
         ? input.content || 'Không có lịch công tác ngoài cơ quan (làm việc tại Phòng)'
@@ -218,35 +277,102 @@ export class SchedulesService {
       throw new BadRequestException('Vui lòng nhập nội dung lịch công tác.');
     }
 
-    const saved = await this.prisma.schedule.upsert({
-      where: {
-        userId_weekStartDate_dayOfWeek_slot: {
+    let saved;
+    if (input.id) {
+      const existing = await this.prisma.schedule.findUnique({
+        where: { id: input.id },
+      });
+      if (!existing) {
+        throw new NotFoundException('Không tìm thấy mục lịch công tác cần chỉnh sửa.');
+      }
+      if (existing.userId !== actor.id) {
+        await assertActionAllowed({
+          actor,
+          action: 'approve_schedule',
+          auditService: this.auditService,
+          resourceType: 'schedule',
+          resourceId: existing.id,
+          ipAddress,
+        });
+      }
+      saved = await this.prisma.schedule.update({
+        where: { id: existing.id },
+        data: {
           userId: targetUserId,
           weekStartDate,
           dayOfWeek: input.dayOfWeek,
-          slot: input.slot as ScheduleSlot,
+          slot: derivedSlot,
+          startTime: normalizedStartTime,
+          type: input.type,
+          content,
+          taskId: input.taskId ?? null,
+          isModifiedAfterApproval,
         },
-      },
-      update: {
-        type: input.type,
-        content,
-        taskId: input.taskId ?? null,
-        isModifiedAfterApproval,
-      },
-      create: {
-        userId: targetUserId,
-        weekStartDate,
-        dayOfWeek: input.dayOfWeek,
-        slot: input.slot as ScheduleSlot,
-        type: input.type,
-        content,
-        taskId: input.taskId ?? null,
-        isModifiedAfterApproval,
-      },
-      include: {
-        task: { select: { id: true, code: true, title: true } },
-      },
-    });
+        include: {
+          task: { select: { id: true, code: true, title: true } },
+        },
+      });
+    } else if (input.createNew) {
+      saved = await this.prisma.schedule.create({
+        data: {
+          userId: targetUserId,
+          weekStartDate,
+          dayOfWeek: input.dayOfWeek,
+          slot: derivedSlot,
+          startTime: normalizedStartTime,
+          type: input.type,
+          content,
+          taskId: input.taskId ?? null,
+          isModifiedAfterApproval,
+        },
+        include: {
+          task: { select: { id: true, code: true, title: true } },
+        },
+      });
+    } else {
+      // Backward-compatible upsert by (userId, weekStartDate, dayOfWeek, slot, startTime)
+      const existing = await this.prisma.schedule.findFirst({
+        where: {
+          userId: targetUserId,
+          weekStartDate,
+          dayOfWeek: input.dayOfWeek,
+          slot: derivedSlot,
+          ...(normalizedStartTime ? { startTime: normalizedStartTime } : {}),
+        },
+      });
+      if (existing) {
+        saved = await this.prisma.schedule.update({
+          where: { id: existing.id },
+          data: {
+            startTime: normalizedStartTime,
+            type: input.type,
+            content,
+            taskId: input.taskId ?? null,
+            isModifiedAfterApproval,
+          },
+          include: {
+            task: { select: { id: true, code: true, title: true } },
+          },
+        });
+      } else {
+        saved = await this.prisma.schedule.create({
+          data: {
+            userId: targetUserId,
+            weekStartDate,
+            dayOfWeek: input.dayOfWeek,
+            slot: derivedSlot,
+            startTime: normalizedStartTime,
+            type: input.type,
+            content,
+            taskId: input.taskId ?? null,
+            isModifiedAfterApproval,
+          },
+          include: {
+            task: { select: { id: true, code: true, title: true } },
+          },
+        });
+      }
+    }
 
     // Điều 13.1: Notify Trưởng phòng when schedule is edited after weekly approval
     if (isModifiedAfterApproval && actor.systemRole !== 'TP') {
@@ -259,7 +385,7 @@ export class SchedulesService {
           data: {
             userId: tp.id,
             title: `[MỚI] ${actor.fullName} điều chỉnh lịch tuần ${weekStartKey} sau khi đã duyệt`,
-            body: content,
+            body: normalizedStartTime ? `[${normalizedStartTime}] ${content}` : content,
             link: `/schedules?weekStart=${weekStartKey}`,
           },
         });
@@ -267,6 +393,38 @@ export class SchedulesService {
     }
 
     return saved;
+  }
+
+  async deleteSlot(actor: AuthenticatedUser, id: string, ipAddress?: string) {
+    const existing = await this.prisma.schedule.findUnique({
+      where: { id },
+    });
+    if (!existing) {
+      throw new NotFoundException('Không tìm thấy mục lịch công tác cần xóa.');
+    }
+
+    if (existing.userId !== actor.id) {
+      await assertActionAllowed({
+        actor,
+        action: 'approve_schedule',
+        auditService: this.auditService,
+        resourceType: 'schedule',
+        resourceId: existing.id,
+        ipAddress,
+      });
+    } else {
+      await assertActionAllowed({
+        actor,
+        action: 'edit_own_schedule',
+        auditService: this.auditService,
+        resourceType: 'schedule',
+        resourceId: existing.id,
+        ipAddress,
+      });
+    }
+
+    await this.prisma.schedule.delete({ where: { id: existing.id } });
+    return { deleted: true, id: existing.id };
   }
 
   async approveWeek(actor: AuthenticatedUser, rawInput: unknown, ipAddress?: string) {

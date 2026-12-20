@@ -33,6 +33,7 @@ interface DashboardScheduleDay {
     id: string;
     dayOfWeek: number;
     slot: 'AM' | 'PM';
+    startTime?: string | null;
     type: string;
     content: string;
     userName: string;
@@ -760,8 +761,9 @@ export default function DashboardPage() {
                     </span>
                   </div>
                   <div className="text-[11px] pl-3" style={{ color: 'var(--text-muted)' }}>
-                    {DAY_SHORT[item.dayOfWeek]} · {item.slot === 'AM' ? 'Sáng' : 'Chiều'} ·{' '}
-                    {item.userName}
+                    {DAY_SHORT[item.dayOfWeek]}
+                    {item.startTime ? ` · ${item.startTime}` : ''} ·{' '}
+                    {item.slot === 'AM' ? 'Sáng' : 'Chiều'} · {item.userName}
                   </div>
                 </div>
               ))

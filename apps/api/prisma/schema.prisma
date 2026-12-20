@@ -341,21 +341,22 @@ model Mine {
 }
 
 model Schedule {
-  id                     String       @id @default(uuid()) @db.Uuid
-  userId                 String       @map("user_id") @db.Uuid
-  weekStartDate          DateTime     @map("week_start_date") @db.Date
-  dayOfWeek              Int          @map("day_of_week")
-  slot                   ScheduleSlot
-  type                   String       @db.VarChar(60)
-  content                String
-  taskId                 String?      @map("task_id") @db.Uuid
-  isModifiedAfterApproval Boolean     @default(false) @map("is_modified_after_approval")
-  updatedAt              DateTime     @updatedAt @map("updated_at")
+  id                      String       @id @default(uuid()) @db.Uuid
+  userId                  String       @map("user_id") @db.Uuid
+  weekStartDate           DateTime     @map("week_start_date") @db.Date
+  dayOfWeek               Int          @map("day_of_week")
+  slot                    ScheduleSlot
+  startTime               String?      @map("start_time") @db.VarChar(5)
+  type                    String       @db.VarChar(60)
+  content                 String
+  taskId                  String?      @map("task_id") @db.Uuid
+  isModifiedAfterApproval Boolean      @default(false) @map("is_modified_after_approval")
+  updatedAt               DateTime     @updatedAt @map("updated_at")
 
   user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   task Task? @relation(fields: [taskId], references: [id])
 
-  @@unique([userId, weekStartDate, dayOfWeek, slot])
+  @@index([userId, weekStartDate, dayOfWeek])
   @@map("schedules")
 }
 

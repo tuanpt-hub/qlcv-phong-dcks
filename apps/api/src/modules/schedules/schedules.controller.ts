@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  Param,
   Post,
   Put,
   Query,
@@ -39,6 +41,15 @@ export class SchedulesController {
     @Req() req: Request,
   ) {
     return this.schedulesService.upsertSlot(user, body, req.ip);
+  }
+
+  @Delete('slot/:id')
+  async deleteSlot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Req() req: Request,
+  ) {
+    return this.schedulesService.deleteSlot(user, id, req.ip);
   }
 
   @Post('approve')

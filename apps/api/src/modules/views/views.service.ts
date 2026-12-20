@@ -226,17 +226,26 @@ export class ViewsService {
       }),
     };
 
-    // Weekly schedule preview grouped by dayOfWeek 0..6
+    // Weekly schedule preview grouped by dayOfWeek 0..6, ordered by startTime ascending
     const registeredUserIds = new Set(weekSchedules.map((s) => s.userId));
+    const toStartMinutes = (startTime: string | null | undefined, slot: 'AM' | 'PM') => {
+      if (startTime && /^\d{2}:\d{2}$/.test(startTime)) {
+        const [h, m] = startTime.split(':').map(Number);
+        return h * 60 + m;
+      }
+      return slot === 'AM' ? 8 * 60 : 14 * 60;
+    };
     const scheduleDays = Array.from({ length: 7 }, (_, idx) => {
       const dt = new Date(mondayUtc.getTime() + idx * 86_400_000);
       const dayItems = weekSchedules
         .filter((s) => s.dayOfWeek === idx && s.type !== 'KHONG_CO_LICH')
+        .sort((a, b) => toStartMinutes(a.startTime, a.slot) - toStartMinutes(b.startTime, b.slot))
         .slice(0, 4)
         .map((s) => ({
           id: s.id,
           dayOfWeek: s.dayOfWeek,
           slot: s.slot,
+          startTime: s.startTime ?? null,
           type: s.type,
           content: s.content,
           userName: s.user.fullName,
