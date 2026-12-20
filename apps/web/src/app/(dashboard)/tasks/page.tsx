@@ -61,6 +61,8 @@ const TASK_TYPE_LABELS: Record<string, string> = {
   TTHC: 'TTHC',
   BAO_CAO: 'Báo cáo định kỳ',
   KIEM_TRA: 'Thanh tra / KT',
+  PHOI_HOP: 'Phối hợp',
+  KHAC: 'Khác',
 };
 
 const TASK_SOURCE_LABELS: Record<string, string> = {
@@ -211,7 +213,7 @@ function TasksContent() {
         {showMemberRail && (
           <aside
             className={`w-full shrink-0 surface-card rounded-2xl p-3 transition-all duration-200 ${
-              memberRailCollapsed ? 'lg:w-[70px]' : 'lg:w-[258px]'
+              memberRailCollapsed ? 'lg:w-[70px]' : 'lg:w-[228px]'
             }`}
           >
             <div className="flex items-center justify-between gap-2 pb-2.5 mb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -501,12 +503,12 @@ function TasksContent() {
                     color: 'var(--text-muted)',
                   }}
                 >
-                  <th className="py-3 px-4 whitespace-nowrap w-[105px]">Mã NV</th>
-                  <th className="py-3 px-4 min-w-[260px]">Nhiệm vụ</th>
-                  <th className="py-3 px-3 whitespace-nowrap w-[145px]">Loại / Nguồn</th>
-                  <th className="py-3 px-3 whitespace-nowrap w-[160px]">Chủ trì</th>
-                  <th className="py-3 px-3 w-[200px]">Tổ</th>
-                  <th className="py-3 px-4 whitespace-nowrap w-[135px] text-right">Hạn / Tiến độ</th>
+                  <th className="py-3 px-3 whitespace-nowrap w-[82px]">Mã NV</th>
+                  <th className="py-3 px-3 min-w-[200px]">Nhiệm vụ</th>
+                  <th className="py-3 px-2.5 whitespace-nowrap w-[108px]">Loại / Nguồn</th>
+                  <th className="py-3 px-2.5 whitespace-nowrap w-[138px]">Chủ trì</th>
+                  <th className="py-3 px-2.5 w-[132px]">Tổ</th>
+                  <th className="py-3 px-3 whitespace-nowrap w-[122px] text-right">Hạn / Tiến độ</th>
                 </tr>
               </thead>
               <tbody>
@@ -532,11 +534,11 @@ function TasksContent() {
                           borderColor: 'var(--border-subtle)',
                         }}
                       >
-                        <td className="py-3.5 px-4 font-mono font-bold whitespace-nowrap text-blue-600 dark:text-blue-400">
+                        <td className="py-3 px-3 font-mono font-bold whitespace-nowrap text-blue-600 dark:text-blue-400">
                           {t.code}
                         </td>
 
-                        <td className="py-3.5 px-4">
+                        <td className="py-3 px-3">
                           <div
                             className="font-semibold leading-snug line-clamp-2"
                             title={t.title}
@@ -549,14 +551,17 @@ function TasksContent() {
                               title={t.blockerNote ?? 'Đang báo vướng mắc'}
                             >
                               <IconAlert size={13} className="shrink-0" />
-                              <span className="truncate max-w-[360px]">
+                              <span
+                                className="truncate max-w-[260px]"
+                                title={`Có vướng mắc${t.blockerNote ? `: ${t.blockerNote}` : ''}`}
+                              >
                                 Có vướng mắc{t.blockerNote ? `: ${t.blockerNote}` : ''}
                               </span>
                             </div>
                           )}
                           {!t.hasBlocker && (t.docInNo || t.orgName) && (
                             <div
-                              className="text-xs mt-0.5 truncate max-w-[400px]"
+                              className="text-xs mt-0.5 truncate max-w-[260px]"
                               style={{ color: 'var(--text-muted)' }}
                               title={[t.docInNo, t.orgName].filter(Boolean).join(' · ')}
                             >
@@ -565,18 +570,18 @@ function TasksContent() {
                           )}
                         </td>
 
-                        <td className="py-3.5 px-3 whitespace-nowrap">
+                        <td className="py-3 px-2.5 whitespace-nowrap">
                           <div className="font-medium text-xs">{typeLabel}</div>
                           <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
                             {sourceLabel}
                           </div>
                         </td>
 
-                        <td className="py-3.5 px-3 font-medium">
-                          <div className="whitespace-nowrap">{t.owner.fullName}</div>
+                        <td className="py-3 px-2.5 font-medium">
+                          <div className="whitespace-nowrap text-xs sm:text-[13px]">{t.owner.fullName}</div>
                           {t.coOwners && t.coOwners.length > 0 && (
                             <div
-                              className="text-[11px] mt-0.5 text-violet-700 dark:text-violet-300 truncate max-w-[170px]"
+                              className="text-[11px] mt-0.5 text-violet-700 dark:text-violet-300 truncate max-w-[130px]"
                               title={`Phối hợp: ${t.coOwners.map((c) => c.fullName).join(', ')}`}
                             >
                               PH: {t.coOwners.map((c) => c.fullName).join(', ')}
@@ -584,7 +589,7 @@ function TasksContent() {
                           )}
                         </td>
 
-                        <td className="py-3.5 px-3">
+                        <td className="py-3 px-2.5">
                           <span
                             className="text-xs leading-snug line-clamp-2"
                             title={t.team?.name ?? '—'}
@@ -593,16 +598,16 @@ function TasksContent() {
                           </span>
                         </td>
 
-                        <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                        <td className="py-3 px-3 whitespace-nowrap text-right">
                           <div className="text-xs font-semibold tabular-nums">
                             {formatVnDate(toVietnamDateKey(t.dueDate))}
                           </div>
-                          <div className="mt-1 flex items-center justify-end gap-1.5">
+                          <div className="mt-1 flex items-center justify-end gap-1">
                             <span className="text-[11px] font-bold tabular-nums opacity-80">
                               {t.progressPct}%
                             </span>
                             <span
-                              className="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full border"
+                              className="inline-block text-[11px] font-semibold px-1.5 py-0.5 rounded-full border"
                               style={{
                                 backgroundColor: 'var(--bg-surface)',
                                 color: theme === 'dark' ? meta.darkText : meta.lightText,

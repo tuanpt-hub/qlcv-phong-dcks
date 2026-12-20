@@ -17,7 +17,7 @@ import { AuthenticatedUser } from '../../common/decorators/current-user.decorato
 import { assertActionAllowed } from '../../common/guards/rbac.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { TASK_INCLUDE } from '../tasks/tasks.service';
+import { TASK_INCLUDE, TASK_LIST_INCLUDE } from '../tasks/tasks.service';
 
 export interface TaskFilterQuery {
   visualState?: string;
@@ -38,7 +38,7 @@ export class ViewsService {
     const tasks = await this.prisma.task.findMany({
       where: { status: { not: 'CANCELED' } },
       orderBy: [{ dueDate: 'asc' }, { seqNo: 'desc' }],
-      include: TASK_INCLUDE,
+      include: TASK_LIST_INCLUDE,
     });
 
     const now = new Date();

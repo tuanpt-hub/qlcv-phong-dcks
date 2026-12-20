@@ -153,6 +153,7 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const { theme } = useTheme();
   const [data, setData] = useState<DashboardData | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [teams, setTeams] = useState<TeamItem[]>([]);
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
@@ -160,6 +161,7 @@ export default function DashboardPage() {
   const [selectedScheduleDay, setSelectedScheduleDay] = useState<number | null>(null);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     const res = await apiFetch<DashboardData>('/views/dashboard');
     setData(res);
     setSelectedScheduleDay((prev) => {
@@ -172,7 +174,9 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    load().catch(() => {});
+    load().catch((err: any) => {
+      setLoadError(err?.message ?? 'Không thể tải dữ liệu Bảng điều hành.');
+    });
   }, [load]);
 
   useEffect(() => {
@@ -208,6 +212,20 @@ export default function DashboardPage() {
   }, [data?.weeklySchedule.todayKey]);
 
   if (!data || !user) {
+    if (loadError && !data) {
+      return (
+        <div className="surface-card rounded-2xl p-6 text-center space-y-3">
+          <div className="text-sm font-medium text-rose-600 dark:text-rose-400">{loadError}</div>
+          <button
+            type="button"
+            onClick={() => load().catch((err: any) => setLoadError(err?.message ?? 'Không thể tải dữ liệu.'))}
+            className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent cursor-pointer"
+          >
+            Thử tải lại
+          </button>
+        </div>
+      );
+    }
     return <LoadingState />;
   }
 
@@ -489,14 +507,25 @@ export default function DashboardPage() {
                 <span className="font-bold text-rose-600 dark:text-rose-400">
                   {t.code} · {t.hasBlocker ? 'Vướng mắc' : t.visualState === 'OVERDUE' ? 'Quá hạn' : 'Sắp hạn'}
                 </span>
-                <span className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <span
+                  className="lg:truncate text-[11px]"
+                  style={{ color: 'var(--text-muted)' }}
+                  title={t.owner.fullName}
+                >
                   {t.owner.fullName}
                 </span>
               </div>
-              <div className="text-xs sm:text-[13px] font-bold leading-snug line-clamp-2" title={t.title}>
+              <div className="text-xs sm:text-[13px] font-bold leading-snug lg:line-clamp-2" title={t.title}>
                 {t.title}
               </div>
-              <div className="text-[11px] text-rose-600 dark:text-rose-300 flex items-start gap-1 line-clamp-2">
+              <div
+                className="text-[11px] text-rose-600 dark:text-rose-300 flex items-start gap-1 lg:line-clamp-2"
+                title={
+                  t.hasBlocker && t.blockerNote
+                    ? t.blockerNote
+                    : `Hạn hoàn thành: ${formatVnDate(toVietnamDateKey(t.dueDate))} · Tiến độ ${t.progressPct}%`
+                }
+              >
                 <IconAlert size={13} className="shrink-0 mt-0.5" />
                 <span>
                   {t.hasBlocker && t.blockerNote
@@ -535,7 +564,14 @@ export default function DashboardPage() {
                   {data.expiringMinesSummary.count} mỏ
                 </span>
               </div>
-              <div className="text-xs sm:text-[13px] font-bold leading-snug line-clamp-2">
+              <div
+                className="text-xs sm:text-[13px] font-bold leading-snug lg:line-clamp-2"
+                title={
+                  data.expiringMinesSummary.topLabels.length > 0
+                    ? data.expiringMinesSummary.topLabels.join(' & ')
+                    : 'Tất cả giấy phép mỏ đang còn thời hạn dài'
+                }
+              >
                 {data.expiringMinesSummary.topLabels.length > 0
                   ? data.expiringMinesSummary.topLabels.join(' & ')
                   : 'Tất cả giấy phép mỏ đang còn thời hạn dài'}
@@ -584,8 +620,8 @@ export default function DashboardPage() {
                       {getTeamMonogram(team.name)}
                     </span>
                     <div className="flex-1 min-w-0 space-y-1">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold truncate group-hover:underline" title={team.name}>
+                      <div className="flex items-start justify-between gap-2 text-xs">
+                        <span className="font-semibold lg:truncate group-hover:underline" title={team.name}>
                           {team.name}
                         </span>
                         <span className="font-bold shrink-0 tabular-nums">{team.progressPct}%</span>
@@ -935,7 +971,7 @@ export default function DashboardPage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
           {[
             { key: 'inProgress', title: 'Đang xử lý', items: data.kanban.inProgress },
             { key: 'paused', title: 'Tạm dừng đồng hồ', items: data.kanban.paused },

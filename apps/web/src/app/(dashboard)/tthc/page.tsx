@@ -72,13 +72,16 @@ export default function TthcPage() {
   const [pauseModalError, setPauseModalError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setError(null);
     const qs = procedureId ? `?procedureId=${procedureId}` : '';
     const res = await apiFetch<TthcBoardResponse>(`/tthc/board${qs}`);
     setData(res);
   }, [procedureId]);
 
   useEffect(() => {
-    load().catch(() => {});
+    load().catch((err: any) => {
+      setError(err?.message ?? 'Không thể tải danh sách hồ sơ TTHC.');
+    });
   }, [load]);
 
   const handleMoveStep = async (taskId: string, stepIndex: number) => {
@@ -136,6 +139,20 @@ export default function TthcPage() {
   };
 
   if (!data || !user) {
+    if (error && !data) {
+      return (
+        <div className="surface-card rounded-2xl p-6 text-center space-y-3">
+          <div className="text-sm font-medium text-rose-600 dark:text-rose-400">{error}</div>
+          <button
+            type="button"
+            onClick={() => load().catch((err: any) => setError(err?.message ?? 'Không thể tải dữ liệu.'))}
+            className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent cursor-pointer"
+          >
+            Thử tải lại
+          </button>
+        </div>
+      );
+    }
     return <LoadingState />;
   }
 

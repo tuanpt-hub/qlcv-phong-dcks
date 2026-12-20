@@ -27,6 +27,25 @@ import { assertActionAllowed } from '../../common/guards/rbac.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 
+export const TASK_LIST_INCLUDE = {
+  owner: {
+    select: {
+      id: true,
+      username: true,
+      fullName: true,
+      officialTitle: true,
+      systemRole: true,
+    },
+  },
+  team: {
+    select: {
+      id: true,
+      name: true,
+      leaderId: true,
+    },
+  },
+} as const;
+
 export const TASK_INCLUDE = {
   owner: {
     select: {

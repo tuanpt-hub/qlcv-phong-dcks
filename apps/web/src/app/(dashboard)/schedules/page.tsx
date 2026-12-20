@@ -176,14 +176,17 @@ export default function SchedulesPage() {
   const { user } = useAuth();
   const [weekStart, setWeekStart] = useState<string>('');
   const [data, setData] = useState<WeekResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(0);
   const [dayInitializedForWeek, setDayInitializedForWeek] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const [editing, setEditing] = useState<EditorState | null>(null);
+  const dayTabRefs = React.useRef<Record<number, HTMLButtonElement | null>>({});
 
   const load = useCallback(async (targetWeek?: string) => {
+    setLoadError(null);
     const qs = targetWeek ? `?weekStart=${targetWeek}` : '';
     const res = await apiFetch<WeekResponse>(`/schedules${qs}`);
     setData(res);
@@ -191,7 +194,9 @@ export default function SchedulesPage() {
   }, []);
 
   useEffect(() => {
-    load().catch(() => {});
+    load().catch((err: any) => {
+      setLoadError(err?.message ?? 'Không thể tải lịch công tác tuần.');
+    });
   }, [load]);
 
   const todayKey = data?.todayDateKey || getVietnamTodayKey();
@@ -203,6 +208,14 @@ export default function SchedulesPage() {
     setSelectedDay(todayMatch ? todayMatch.dayOfWeek : 0);
     setDayInitializedForWeek(data.weekStartDate);
   }, [data, todayKey, dayInitializedForWeek]);
+
+  // Keep the active day pill scrolled into view on mobile/tablet
+  useEffect(() => {
+    const el = dayTabRefs.current[selectedDay];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
+  }, [selectedDay, data?.weekStartDate]);
 
   // Group slots by `${userId}_${dayOfWeek}` and sort chronologically (earlier startTime on top)
   const slotsByCell = useMemo(() => {
@@ -325,6 +338,20 @@ export default function SchedulesPage() {
   };
 
   if (!data || !user) {
+    if (loadError && !data) {
+      return (
+        <div className="surface-card rounded-2xl p-6 text-center space-y-3">
+          <div className="text-sm font-medium text-rose-600 dark:text-rose-400">{loadError}</div>
+          <button
+            type="button"
+            onClick={() => load().catch((err: any) => setLoadError(err?.message ?? 'Không thể tải dữ liệu.'))}
+            className="px-4 py-2 rounded-xl text-sm font-semibold btn-accent cursor-pointer"
+          >
+            Thử tải lại
+          </button>
+        </div>
+      );
+    }
     return <LoadingState />;
   }
 
@@ -723,6 +750,9 @@ export default function SchedulesPage() {
             return (
               <button
                 key={d.dayOfWeek}
+                ref={(el) => {
+                  dayTabRefs.current[d.dayOfWeek] = el;
+                }}
                 type="button"
                 onClick={() => setSelectedDay(d.dayOfWeek)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold border shrink-0 cursor-pointer flex items-center gap-1.5 transition-colors ${

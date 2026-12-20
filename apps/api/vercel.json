@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
-  "regions": ["sin1"],
+  "regions": ["syd1"],
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
   "buildCommand": "cd ../.. && pnpm --filter @qlcv/shared build && pnpm --filter @qlcv/api prisma:generate && pnpm --filter @qlcv/api build",
   "outputDirectory": "public",

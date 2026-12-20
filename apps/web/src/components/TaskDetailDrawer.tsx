@@ -14,12 +14,14 @@ interface TaskDetailDrawerProps {
 }
 
 export function TaskDetailDrawer({
-  task,
+  task: taskProp,
   onClose,
   onUpdated,
 }: TaskDetailDrawerProps) {
   const { user } = useAuth();
   const { theme } = useTheme();
+  const [hydratedTask, setHydratedTask] = useState<TaskItem | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,9 +50,30 @@ export function TaskDetailDrawer({
   const [logType, setLogType] = useState<'COMMENT' | 'COORD_OPINION' | 'LDS_DIRECTIVE'>('COMMENT');
 
   useEffect(() => {
+    if (!taskProp?.id) {
+      setHydratedTask(null);
+      return;
+    }
     setEditingCoOwners(false);
-    setDraftCoOwnerIds(task?.coOwnerIds ?? []);
-  }, [task?.id, task?.coOwnerIds]);
+    setDraftCoOwnerIds(taskProp.coOwnerIds ?? []);
+    if (Array.isArray(taskProp.logs) && Array.isArray(taskProp.resultDocs)) {
+      setHydratedTask(taskProp);
+      return;
+    }
+    let cancelled = false;
+    setLoadingDetail(true);
+    apiFetch<TaskItem>(`/tasks/${taskProp.id}`)
+      .then((full) => {
+        if (!cancelled) setHydratedTask(full);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingDetail(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [taskProp?.id, taskProp?.coOwnerIds, taskProp?.logs, taskProp?.resultDocs]);
 
   useEffect(() => {
     if (!editingCoOwners || staffDirectory.length > 0) return;
@@ -58,6 +81,11 @@ export function TaskDetailDrawer({
       .then((list) => setStaffDirectory(list.filter((s) => s.systemRole !== 'LDS')))
       .catch(() => {});
   }, [editingCoOwners, staffDirectory.length]);
+
+  const task =
+    hydratedTask && taskProp && hydratedTask.id === taskProp.id
+      ? hydratedTask
+      : taskProp;
 
   if (!task || !user) return null;
 
@@ -112,6 +140,7 @@ export function TaskDetailDrawer({
     setBusy(true);
     try {
       const updated = await fn();
+      setHydratedTask(updated);
       onUpdated(updated);
     } catch (err: any) {
       setError(err?.message ?? 'Thao tác thất bại.');
@@ -523,12 +552,12 @@ export function TaskDetailDrawer({
         )}
 
         {/* Existing eOffice Result Docs */}
-        {task.resultDocs.length > 0 && (
+        {(task.resultDocs ?? []).length > 0 && (
           <div className="space-y-2">
             <h3 className="text-sm font-bold flex items-center gap-1.5">
               <IconFileText size={16} /> Văn bản kết quả trên eOffice (không tải tệp)
             </h3>
-            {task.resultDocs.map((d) => (
+            {(task.resultDocs ?? []).map((d) => (
               <div
                 key={d.id}
                 className="p-3 rounded-xl border text-sm"
@@ -828,7 +857,12 @@ export function TaskDetailDrawer({
           </form>
 
           <div className="space-y-2">
-            {task.logs.map((log) => (
+            {loadingDetail && !task.logs && (
+              <div className="text-xs italic py-2" style={{ color: 'var(--text-muted)' }}>
+                Đang tải lịch sử xử lý...
+              </div>
+            )}
+            {(task.logs ?? []).map((log) => (
               <div
                 key={log.id}
                 className="p-3 rounded-xl border text-xs sm:text-sm"

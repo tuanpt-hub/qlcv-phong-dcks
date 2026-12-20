@@ -73,3 +73,9 @@ body {
 .btn-accent:hover {
   background-color: var(--accent-hover);
 }
+
+select option {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
