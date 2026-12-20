@@ -9,6 +9,7 @@ import {
   toVietnamDateKey,
 } from '@qlcv/shared';
 import { API_BASE, apiFetch, downloadBinaryFile, getStoredToken, StaffMember } from '@/lib/api';
+import { LoadingState } from '@/components/LoadingState';
 import {
   IconAlert,
   IconCheck,
@@ -1263,8 +1264,8 @@ export default function MinesPage() {
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {loading && (
                 <tr>
-                  <td colSpan={10} className="py-10 text-center text-sm" style={{ color: 'var(--text-muted)' }}>
-                    Đang tải CSDL mỏ khoáng sản...
+                  <td colSpan={10}>
+                    <LoadingState compact />
                   </td>
                 </tr>
               )}
@@ -1504,8 +1505,8 @@ export default function MinesPage() {
       {/* Mobile & Tablet Cards (< lg) — Zero data truncation */}
       <div className="lg:hidden space-y-3">
         {loading && (
-          <div className="p-6 text-center text-sm" style={{ color: 'var(--text-muted)' }}>
-            Đang tải CSDL mỏ khoáng sản...
+          <div className="surface-card rounded-2xl">
+            <LoadingState compact />
           </div>
         )}
         {!loading && pagedItems.length === 0 && (
@@ -2099,17 +2100,6 @@ export default function MinesPage() {
             </div>
 
             <form onSubmit={handleSaveMine} className="p-5 overflow-y-auto space-y-5">
-              {mineModalError && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl text-sm bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/40 flex items-start justify-between gap-2"
-                >
-                  <span className="font-medium break-words">{mineModalError}</span>
-                  <button type="button" onClick={() => setMineModalError(null)} className="cursor-pointer shrink-0">
-                    <IconX size={15} />
-                  </button>
-                </div>
-              )}
               {/* Section 1: Phân loại & Chủ đầu tư */}
               <div className="space-y-3">
                 <h3 className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
@@ -2515,9 +2505,12 @@ export default function MinesPage() {
               {mineModalError && (
                 <div
                   role="alert"
-                  className="p-3 rounded-xl text-sm bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/40 font-medium break-words"
+                  className="p-3 rounded-xl text-sm bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/40 flex items-start justify-between gap-2"
                 >
-                  {mineModalError}
+                  <span className="font-medium break-words">{mineModalError}</span>
+                  <button type="button" onClick={() => setMineModalError(null)} className="cursor-pointer shrink-0">
+                    <IconX size={15} />
+                  </button>
                 </div>
               )}
 

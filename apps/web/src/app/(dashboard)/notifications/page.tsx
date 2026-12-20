@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { canDo } from '@qlcv/shared';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthProvider';
+import { LoadingState } from '@/components/LoadingState';
 import { IconBell, IconCheck, IconClockZap } from '@/components/Icons';
 
 interface NotificationItem {
@@ -28,6 +29,7 @@ interface OutboxItem {
 export default function NotificationsPage() {
   const { user } = useAuth();
   const [items, setItems] = useState<NotificationItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [sweepResult, setSweepResult] = useState<any>(null);
@@ -36,16 +38,20 @@ export default function NotificationsPage() {
   const isAdmin = user ? canDo(user, 'admin_system').allowed : false;
 
   const load = useCallback(async () => {
-    const res = await apiFetch<{ items: NotificationItem[]; unreadCount: number }>(
-      '/notifications?limit=100',
-    );
-    setItems(res.items);
-    setUnreadCount(res.unreadCount);
+    try {
+      const res = await apiFetch<{ items: NotificationItem[]; unreadCount: number }>(
+        '/notifications?limit=100',
+      );
+      setItems(res.items);
+      setUnreadCount(res.unreadCount);
 
-    if (isAdmin) {
-      apiFetch<OutboxItem[]>('/notifications/outbox')
-        .then(setOutbox)
-        .catch(() => {});
+      if (isAdmin) {
+        apiFetch<OutboxItem[]>('/notifications/outbox')
+          .then(setOutbox)
+          .catch(() => {});
+      }
+    } finally {
+      setLoading(false);
     }
   }, [isAdmin]);
 
@@ -139,7 +145,11 @@ export default function NotificationsPage() {
 
       {/* Personal Notifications */}
       <div className="space-y-2.5">
-        {items.length === 0 ? (
+        {loading ? (
+          <div className="surface-card rounded-2xl">
+            <LoadingState compact />
+          </div>
+        ) : items.length === 0 ? (
           <div
             className="surface-card rounded-2xl p-8 text-center text-sm"
             style={{ color: 'var(--text-muted)' }}

@@ -10,6 +10,7 @@ import {
 } from '@qlcv/shared';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthProvider';
+import { LoadingState } from '@/components/LoadingState';
 import {
   IconCheck,
   IconEdit,
@@ -102,6 +103,7 @@ export default function AdminUsersPage() {
   const [newPassword, setNewPassword] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     try {
@@ -110,6 +112,8 @@ export default function AdminUsersPage() {
       setError(null);
     } catch (err: any) {
       setError(err?.message ?? 'Bạn không có quyền truy cập khu vực Quản trị người dùng.');
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -371,6 +375,8 @@ export default function AdminUsersPage() {
           {error}
         </div>
       )}
+
+      {loading && !data && <LoadingState />}
 
       {/* Filter Bar */}
       {data && (
@@ -694,22 +700,6 @@ export default function AdminUsersPage() {
               </button>
             </div>
 
-            {modalError && (
-              <div
-                role="alert"
-                className="p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 text-sm flex items-start justify-between gap-2"
-              >
-                <span className="font-medium break-words">{modalError}</span>
-                <button
-                  type="button"
-                  onClick={() => setModalError(null)}
-                  className="p-0.5 cursor-pointer shrink-0"
-                >
-                  <IconX size={15} />
-                </button>
-              </div>
-            )}
-
             <form onSubmit={handleSaveUser} className="space-y-4">
               {modalTab === 'profile' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1013,9 +1003,16 @@ export default function AdminUsersPage() {
               {modalError && (
                 <div
                   role="alert"
-                  className="p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 text-sm font-medium break-words"
+                  className="p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 text-sm flex items-start justify-between gap-2"
                 >
-                  {modalError}
+                  <span className="font-medium break-words">{modalError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setModalError(null)}
+                    className="p-0.5 cursor-pointer shrink-0"
+                  >
+                    <IconX size={15} />
+                  </button>
                 </div>
               )}
 

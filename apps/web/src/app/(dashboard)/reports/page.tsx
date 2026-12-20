@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch, downloadBinaryFile } from '@/lib/api';
 import { IconBarChart, IconDownload, IconFileText, IconStar } from '@/components/Icons';
+import { LoadingState } from '@/components/LoadingState';
 
 interface StaffMetric {
   userId: string;
@@ -39,6 +40,7 @@ export default function ReportsPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [data, setData] = useState<ReportSummaryResponse | null>(null);
+  const [loading, setLoading] = useState(true);
 
   const buildQuery = useCallback(() => {
     const qs = new URLSearchParams();
@@ -48,10 +50,15 @@ export default function ReportsPage() {
   }, [from, to]);
 
   const load = useCallback(async () => {
-    const res = await apiFetch<ReportSummaryResponse>(
-      `/reports/summary${buildQuery()}`,
-    );
-    setData(res);
+    setLoading(true);
+    try {
+      const res = await apiFetch<ReportSummaryResponse>(
+        `/reports/summary${buildQuery()}`,
+      );
+      setData(res);
+    } finally {
+      setLoading(false);
+    }
   }, [buildQuery]);
 
   useEffect(() => {
@@ -140,6 +147,12 @@ export default function ReportsPage() {
           </button>
         )}
       </div>
+
+      {loading && !data && (
+        <div className="surface-card rounded-2xl">
+          <LoadingState compact />
+        </div>
+      )}
 
       {data && (
         <>

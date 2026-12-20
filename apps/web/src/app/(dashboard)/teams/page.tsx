@@ -12,6 +12,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import { TaskDetailDrawer } from '@/components/TaskDetailDrawer';
 import { TaskModal } from '@/components/TaskModal';
+import { LoadingState } from '@/components/LoadingState';
 import {
   IconCheck,
   IconEdit,
@@ -117,6 +118,8 @@ export default function TeamsPage() {
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [activeTeamId, setActiveTeamId] = useState<string>('');
   const [detail, setDetail] = useState<TeamDetailResponse | null>(null);
+  const [loadingTeams, setLoadingTeams] = useState(true);
+  const [loadingDetail, setLoadingDetail] = useState(false);
   const [activeTab, setActiveTab] = useState<ViewTab>('weekly');
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
@@ -133,15 +136,19 @@ export default function TeamsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const loadTeams = useCallback(async () => {
-    const [tRes, uRes] = await Promise.all([
-      apiFetch<TeamSummaryItem[]>('/teams'),
-      apiFetch<StaffMember[]>('/users'),
-    ]);
-    setTeams(tRes);
-    setStaff(uRes.filter((u) => u.systemRole !== 'LDS'));
-    setActiveTeamId((prev) =>
-      prev && tRes.some((t) => t.id === prev) ? prev : (tRes[0]?.id ?? ''),
-    );
+    try {
+      const [tRes, uRes] = await Promise.all([
+        apiFetch<TeamSummaryItem[]>('/teams'),
+        apiFetch<StaffMember[]>('/users'),
+      ]);
+      setTeams(tRes);
+      setStaff(uRes.filter((u) => u.systemRole !== 'LDS'));
+      setActiveTeamId((prev) =>
+        prev && tRes.some((t) => t.id === prev) ? prev : (tRes[0]?.id ?? ''),
+      );
+    } finally {
+      setLoadingTeams(false);
+    }
   }, []);
 
   const loadDetail = useCallback(async (id: string) => {
@@ -149,8 +156,13 @@ export default function TeamsPage() {
       setDetail(null);
       return;
     }
-    const res = await apiFetch<TeamDetailResponse>(`/teams/${id}`);
-    setDetail(res);
+    setLoadingDetail(true);
+    try {
+      const res = await apiFetch<TeamDetailResponse>(`/teams/${id}`);
+      setDetail(res);
+    } finally {
+      setLoadingDetail(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -270,46 +282,57 @@ export default function TeamsPage() {
       </div>
 
       {/* Team Selector Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-        {teams.map((t) => {
-          const active = t.id === activeTeamId;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setActiveTeamId(t.id)}
-              className="text-left surface-card rounded-2xl p-4 cursor-pointer transition-all"
-              style={{
-                borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
-                backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
-              }}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="font-bold text-sm leading-snug">{t.name}</div>
-                <span className="text-xs font-bold shrink-0">{t.progressPct}%</span>
-              </div>
-              <div className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-                Tổ trưởng: <strong>{t.leader.fullName}</strong> · {t.memberIds.length} thành viên
-              </div>
-              <div className="flex flex-wrap gap-2 mt-2 text-xs">
-                <span>Đang làm: <strong>{t.stats.active}</strong></span>
-                {t.stats.waitTt > 0 && (
-                  <span className="text-teal-500 font-semibold">
-                    Chờ TT: {t.stats.waitTt}
-                  </span>
-                )}
-                {t.stats.overdue > 0 && (
-                  <span className="text-red-500 font-semibold">
-                    Quá hạn: {t.stats.overdue}
-                  </span>
-                )}
-              </div>
-            </button>
-          );
-        })}
-      </div>
+      {loadingTeams ? (
+        <div className="surface-card rounded-2xl">
+          <LoadingState compact />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+          {teams.map((t) => {
+            const active = t.id === activeTeamId;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTeamId(t.id)}
+                className="text-left surface-card rounded-2xl p-4 cursor-pointer transition-all"
+                style={{
+                  borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                  backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-bold text-sm leading-snug">{t.name}</div>
+                  <span className="text-xs font-bold shrink-0">{t.progressPct}%</span>
+                </div>
+                <div className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                  Tổ trưởng: <strong>{t.leader.fullName}</strong> · {t.memberIds.length} thành viên
+                </div>
+                <div className="flex flex-wrap gap-2 mt-2 text-xs">
+                  <span>Đang làm: <strong>{t.stats.active}</strong></span>
+                  {t.stats.waitTt > 0 && (
+                    <span className="text-teal-500 font-semibold">
+                      Chờ TT: {t.stats.waitTt}
+                    </span>
+                  )}
+                  {t.stats.overdue > 0 && (
+                    <span className="text-red-500 font-semibold">
+                      Quá hạn: {t.stats.overdue}
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Active Team Workspace */}
+      {loadingDetail && !detail && (
+        <div className="surface-card rounded-2xl">
+          <LoadingState compact />
+        </div>
+      )}
       {detail && (
         <div className="surface-card rounded-2xl p-4 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b" style={{ borderColor: 'var(--border-subtle)' }}>

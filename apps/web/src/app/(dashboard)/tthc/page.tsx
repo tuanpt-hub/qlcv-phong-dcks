@@ -8,6 +8,7 @@ import {
 } from '@qlcv/shared';
 import { apiFetch, TaskItem } from '@/lib/api';
 import { useAuth } from '@/components/AuthProvider';
+import { LoadingState } from '@/components/LoadingState';
 import { useTheme } from '@/components/ThemeProvider';
 import { TaskDetailDrawer } from '@/components/TaskDetailDrawer';
 import {
@@ -135,11 +136,7 @@ export default function TthcPage() {
   };
 
   if (!data || !user) {
-    return (
-      <div className="p-6 text-sm" style={{ color: 'var(--text-muted)' }}>
-        Đang tải bảng Hồ sơ TTHC...
-      </div>
-    );
+    return <LoadingState />;
   }
 
   const columns = [

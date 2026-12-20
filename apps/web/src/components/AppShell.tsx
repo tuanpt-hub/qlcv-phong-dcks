@@ -8,6 +8,7 @@ import { apiFetch } from '@/lib/api';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 import { AccountProfileModal, UserAvatar } from './AccountProfileModal';
+import { LoadingState } from './LoadingState';
 import {
   IconBarChart,
   IconBell,
@@ -103,11 +104,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [user, pathname]);
 
   if (loading || !user) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-sm">
-        Đang tải không gian làm việc...
-      </div>
-    );
+    return <LoadingState fullScreen />;
   }
 
   const roleLabel = ROLE_LABELS[user.effectiveRole] ?? user.officialTitle;

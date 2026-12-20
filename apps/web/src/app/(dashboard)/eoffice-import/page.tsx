@@ -11,6 +11,7 @@ import {
   uploadEofficeFile,
 } from '@/lib/api';
 import { IconCheck, IconDownload, IconUpload } from '@/components/Icons';
+import { LoadingState } from '@/components/LoadingState';
 
 interface ParseResponse {
   fileName: string;
@@ -73,6 +74,7 @@ export default function EofficeImportPage() {
 
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [teams, setTeams] = useState<TeamItem[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   useEffect(() => {
     Promise.all([
@@ -83,7 +85,8 @@ export default function EofficeImportPage() {
         setStaff(u.filter((x) => x.systemRole !== 'LDS'));
         setTeams(t);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setInitialLoading(false));
   }, []);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -186,6 +189,10 @@ export default function EofficeImportPage() {
       setBusy(false);
     }
   };
+
+  if (initialLoading) {
+    return <LoadingState />;
+  }
 
   return (
     <div className="space-y-5 w-full">

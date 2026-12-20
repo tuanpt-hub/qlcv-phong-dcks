@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
+import { LoadingState } from '@/components/LoadingState';
 
 interface AuditItem {
   id: string;
@@ -18,17 +19,20 @@ interface AuditItem {
 
 export default function AuditPage() {
   const [logs, setLogs] = useState<AuditItem[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>('');
 
   useEffect(() => {
+    setLoading(true);
     const qs = filter ? `?outcome=${filter}` : '';
     apiFetch<AuditItem[]>(`/audit${qs}`)
       .then((res) => {
         setLogs(res);
         setError(null);
       })
-      .catch((err) => setError(err?.message ?? 'Không có quyền xem nhật ký hệ thống.'));
+      .catch((err) => setError(err?.message ?? 'Không có quyền xem nhật ký hệ thống.'))
+      .finally(() => setLoading(false));
   }, [filter]);
 
   return (
@@ -59,6 +63,10 @@ export default function AuditPage() {
       {error ? (
         <div className="p-4 rounded-2xl border border-red-400/40 bg-red-500/10 text-red-500 text-sm">
           {error}
+        </div>
+      ) : loading ? (
+        <div className="surface-card rounded-2xl">
+          <LoadingState compact />
         </div>
       ) : (
         <div className="surface-card rounded-2xl overflow-hidden">

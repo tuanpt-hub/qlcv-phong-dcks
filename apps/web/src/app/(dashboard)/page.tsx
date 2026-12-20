@@ -11,6 +11,7 @@ import {
 import { apiFetch, TaskItem } from '@/lib/api';
 import { useTheme } from '@/components/ThemeProvider';
 import { TaskDetailDrawer } from '@/components/TaskDetailDrawer';
+import { LoadingState } from '@/components/LoadingState';
 import { IconAlert, IconCheck, IconClockZap, IconList } from '@/components/Icons';
 
 interface DashboardData {
@@ -38,11 +39,7 @@ export default function DashboardPage() {
   }, [load]);
 
   if (!data) {
-    return (
-      <div className="p-6 text-sm" style={{ color: 'var(--text-muted)' }}>
-        Đang tải bảng điều hành...
-      </div>
-    );
+    return <LoadingState />;
   }
 
   return (

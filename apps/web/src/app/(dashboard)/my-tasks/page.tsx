@@ -5,6 +5,7 @@ import { toVietnamDateKey, VISUAL_STATE_META } from '@qlcv/shared';
 import { apiFetch, TaskItem } from '@/lib/api';
 import { useTheme } from '@/components/ThemeProvider';
 import { TaskDetailDrawer } from '@/components/TaskDetailDrawer';
+import { LoadingState } from '@/components/LoadingState';
 
 interface MyTasksResponse {
   ownedActive: TaskItem[];
@@ -20,12 +21,17 @@ interface MyTasksResponse {
 export default function MyTasksPage() {
   const { theme } = useTheme();
   const [data, setData] = useState<MyTasksResponse | null>(null);
+  const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'owned' | 'coOwned' | 'completed'>('owned');
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
 
   const load = useCallback(async () => {
-    const res = await apiFetch<MyTasksResponse>('/views/my-tasks');
-    setData(res);
+    try {
+      const res = await apiFetch<MyTasksResponse>('/views/my-tasks');
+      setData(res);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -74,7 +80,11 @@ export default function MyTasksPage() {
       </div>
 
       <div className="space-y-3">
-        {list.length === 0 ? (
+        {loading && !data ? (
+          <div className="surface-card rounded-2xl">
+            <LoadingState compact />
+          </div>
+        ) : list.length === 0 ? (
           <div
             className="surface-card rounded-2xl p-8 text-center text-sm"
             style={{ color: 'var(--text-muted)' }}

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthProvider';
+import { LoadingState } from '@/components/LoadingState';
 import { IconKey, IconShield } from '@/components/Icons';
 
 interface DelegationItem {
@@ -48,6 +49,7 @@ const STATUS_META: Record<string, { label: string; cls: string }> = {
 export default function DelegationsPage() {
   const { refreshUser } = useAuth();
   const [data, setData] = useState<DelegationsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -74,6 +76,8 @@ export default function DelegationsPage() {
       setError(null);
     } catch (err: any) {
       setError(err?.message ?? 'Không thể tải thông tin ủy quyền điều hành.');
+    } finally {
+      setLoading(false);
     }
   }, [delegateeId]);
 
@@ -145,6 +149,12 @@ export default function DelegationsPage() {
       {error && (
         <div className="p-3.5 rounded-xl border border-red-400/40 bg-red-500/10 text-red-500 text-sm">
           {error}
+        </div>
+      )}
+
+      {loading && !data && (
+        <div className="surface-card rounded-2xl">
+          <LoadingState compact />
         </div>
       )}
 

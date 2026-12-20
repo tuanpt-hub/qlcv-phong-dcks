@@ -20,6 +20,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import { TaskModal } from '@/components/TaskModal';
 import { TaskDetailDrawer } from '@/components/TaskDetailDrawer';
+import { LoadingState } from '@/components/LoadingState';
 import {
   IconDownload,
   IconPlus,
@@ -48,6 +49,7 @@ function TasksContent() {
   const [memberRailCollapsed, setMemberRailCollapsed] = useState(false);
 
   const [data, setData] = useState<TaskListResponse | null>(null);
+  const [loading, setLoading] = useState(true);
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [teams, setTeams] = useState<TeamItem[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
@@ -64,8 +66,13 @@ function TasksContent() {
   }, [visualState, ownerId, teamId, search]);
 
   const loadTasks = useCallback(async () => {
-    const res = await apiFetch<TaskListResponse>(`/views/tasks${buildQuery()}`);
-    setData(res);
+    setLoading(true);
+    try {
+      const res = await apiFetch<TaskListResponse>(`/views/tasks${buildQuery()}`);
+      setData(res);
+    } finally {
+      setLoading(false);
+    }
   }, [buildQuery]);
 
   useEffect(() => {
@@ -345,7 +352,14 @@ function TasksContent() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(data?.items ?? []).map((t) => {
+                  {loading && !data && (
+                    <tr>
+                      <td colSpan={7}>
+                        <LoadingState compact />
+                      </td>
+                    </tr>
+                  )}
+                  {(!loading || data) && (data?.items ?? []).map((t) => {
                     const meta = VISUAL_STATE_META[t.visualState];
                     return (
                       <tr
@@ -409,7 +423,7 @@ function TasksContent() {
                       </tr>
                     );
                   })}
-                  {data && data.items.length === 0 && (
+                  {!loading && data && data.items.length === 0 && (
                     <tr>
                       <td
                         colSpan={7}
@@ -427,7 +441,12 @@ function TasksContent() {
 
           {/* Mobile & Tablet Full-Text Card View (Zero truncation per PRD Section 5) */}
           <div className="lg:hidden space-y-3">
-            {(data?.items ?? []).map((t) => {
+            {loading && !data && (
+              <div className="surface-card rounded-2xl">
+                <LoadingState compact />
+              </div>
+            )}
+            {(!loading || data) && (data?.items ?? []).map((t) => {
               const meta = VISUAL_STATE_META[t.visualState];
               return (
                 <button
@@ -467,6 +486,14 @@ function TasksContent() {
                 </button>
               );
             })}
+            {!loading && data && data.items.length === 0 && (
+              <div
+                className="surface-card rounded-2xl p-8 text-center text-sm"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Không có nhiệm vụ nào khớp bộ lọc hiện tại.
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -493,7 +520,7 @@ function TasksContent() {
 
 export default function TasksPage() {
   return (
-    <Suspense fallback={<div className="p-6 text-sm">Đang tải danh sách nhiệm vụ...</div>}>
+    <Suspense fallback={<LoadingState />}>
       <TasksContent />
     </Suspense>
   );

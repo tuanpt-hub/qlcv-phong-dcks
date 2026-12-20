@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { QuickUpdateColor, toVietnamDateKey } from '@qlcv/shared';
 import { apiFetch, TaskItem } from '@/lib/api';
 import { IconCheck } from '@/components/Icons';
+import { LoadingState } from '@/components/LoadingState';
 
 interface QuickUpdateResponse {
   items: TaskItem[];
@@ -36,24 +37,29 @@ const COLOR_STYLE: Record<
 
 export default function QuickUpdatePage() {
   const [data, setData] = useState<QuickUpdateResponse | null>(null);
+  const [loading, setLoading] = useState(true);
   const [drafts, setDrafts] = useState<
     Record<string, { progressPct: number; hasBlocker: boolean; blockerNote: string; note: string }>
   >({});
   const [savingId, setSavingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const res = await apiFetch<QuickUpdateResponse>('/views/quick-update');
-    setData(res);
-    const nextDrafts: typeof drafts = {};
-    for (const item of res.items) {
-      nextDrafts[item.id] = {
-        progressPct: item.progressPct,
-        hasBlocker: item.hasBlocker,
-        blockerNote: item.blockerNote ?? '',
-        note: '',
-      };
+    try {
+      const res = await apiFetch<QuickUpdateResponse>('/views/quick-update');
+      setData(res);
+      const nextDrafts: typeof drafts = {};
+      for (const item of res.items) {
+        nextDrafts[item.id] = {
+          progressPct: item.progressPct,
+          hasBlocker: item.hasBlocker,
+          blockerNote: item.blockerNote ?? '',
+          note: '',
+        };
+      }
+      setDrafts(nextDrafts);
+    } finally {
+      setLoading(false);
     }
-    setDrafts(nextDrafts);
   }, []);
 
   useEffect(() => {
@@ -109,7 +115,11 @@ export default function QuickUpdatePage() {
       </div>
 
       <div className="space-y-3">
-        {(data?.items ?? []).length === 0 ? (
+        {loading && !data ? (
+          <div className="surface-card rounded-2xl">
+            <LoadingState compact />
+          </div>
+        ) : (data?.items ?? []).length === 0 ? (
           <div
             className="surface-card rounded-2xl p-8 text-center text-sm"
             style={{ color: 'var(--text-muted)' }}

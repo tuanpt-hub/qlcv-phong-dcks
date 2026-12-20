@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from '@/components/AuthProvider';
+import { LoadingState } from '@/components/LoadingState';
 import {
   IconAlert,
   IconCheck,
@@ -179,11 +180,7 @@ export default function SchedulesPage() {
   };
 
   if (!data || !user) {
-    return (
-      <div className="p-6 text-sm" style={{ color: 'var(--text-muted)' }}>
-        Đang tải lịch công tác tuần...
-      </div>
-    );
+    return <LoadingState />;
   }
 
   const leaveWarnings = data.warnings.filter((w) => w.type === 'LEAVE_WITH_DUE_TASK');
