@@ -109,21 +109,33 @@ function deny(reason: string, regulationRef: string): RbacDecision {
  * Single source of truth for RBAC & anti-privilege-escalation checks (PRD v2.0 Section 3.2).
  * Used identically by NestJS Server-Side RBAC Guard Middleware and Next.js UI.
  */
+/**
+ * Actions that are strictly scoped to a specific resource (team ownership, task ownership, self-assignment).
+ * Even when permissionOverrides[action] === true, resource-level scope invariants MUST still hold
+ * unless the user also holds room-wide authority (TP, active delegation, or assign_any override).
+ */
+const RESOURCE_SCOPED_ACTIONS = new Set<ActionCode>([
+  'edit_team',
+  'assign_in_team',
+  'self_create_task',
+  'edit_task_execution',
+  'report_complete',
+  'give_coord_opinion',
+  'approve_tt',
+]);
+
 export function canDo(
   actor: ActorContext,
   action: ActionCode,
   ctx: RbacResourceContext = {},
 ): RbacDecision {
-  // Explicit per-user permission override configured by TP/ADMIN
+  // Explicit per-user revocation ALWAYS wins immediately
   const explicitOverride = actor.permissionOverrides?.[action];
   if (explicitOverride === false) {
     return deny(
       'Quyền thao tác này đã bị Quản trị viên thu hồi đối với tài khoản của bạn.',
       'Phân quyền chi tiết bởi Quản trị viên',
     );
-  }
-  if (explicitOverride === true) {
-    return allow();
   }
 
   const role = actor.systemRole;
@@ -138,7 +150,7 @@ export function canDo(
   );
   const isOwner = Boolean(ctx.ownerId && ctx.ownerId === actor.id);
 
-  // Điều 15: Lãnh đạo Sở is strictly read-only except posting directive comments
+  // Điều 15: Lãnh đạo Sở is strictly read-only except posting directive comments (cannot be overridden!)
   if (isLDS) {
     if (action === 'give_lds_directive') return allow();
     return deny(
@@ -146,6 +158,14 @@ export function canDo(
       'Điều 15 Quy chế làm việc',
     );
   }
+
+  // Room-wide (unscoped) actions can be explicitly granted via permissionOverrides
+  if (explicitOverride === true && !RESOURCE_SCOPED_ACTIONS.has(action)) {
+    return allow();
+  }
+
+  // If user was explicitly granted room-wide assign_any, treat as room coordinator for execution/team edits
+  const hasAssignAnyOverride = actor.permissionOverrides?.assign_any === true;
 
   switch (action) {
     case 'assign_any':
@@ -177,7 +197,7 @@ export function canDo(
       );
 
     case 'edit_team':
-      if (isTP || del?.assign) return allow();
+      if (isTP || del?.assign || hasAssignAnyOverride) return allow();
       if (isLeaderOfTargetTeam) return allow();
       return deny(
         'Chỉ Trưởng phòng hoặc Tổ trưởng phụ trách đúng Tổ công tác này mới được chỉnh sửa thông tin Tổ.',
@@ -185,7 +205,7 @@ export function canDo(
       );
 
     case 'assign_in_team':
-      if (isTP || del?.assign) return allow();
+      if (isTP || del?.assign || hasAssignAnyOverride) return allow();
       if (!ctx.teamId || !isLeaderOfTargetTeam) {
         return deny(
           'Bạn không phải Tổ trưởng của Tổ công tác này nên không có quyền giao việc trong Tổ.',
@@ -205,7 +225,7 @@ export function canDo(
       return allow();
 
     case 'self_create_task':
-      if (isTP || isPP || role === 'CV') {
+      if (isTP || isPP || role === 'CV' || explicitOverride === true) {
         if (ctx.targetAssigneeId && ctx.targetAssigneeId !== actor.id) {
           return deny(
             'Khi tự thêm nhiệm vụ phát sinh, người chủ trì bắt buộc là chính bạn.',
@@ -217,7 +237,7 @@ export function canDo(
       return deny('Tài khoản không có quyền tự tạo nhiệm vụ.', 'Điều 9.3 Quy chế làm việc');
 
     case 'edit_task_execution':
-      if (isTP || del?.assign) return allow();
+      if (isTP || del?.assign || hasAssignAnyOverride) return allow();
       if (isOwner) return allow();
       if (isLeaderOfTargetTeam) return allow();
       return deny(

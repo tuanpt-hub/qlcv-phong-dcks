@@ -8,7 +8,9 @@ import { Prisma, TaskSource, TaskStatus } from '@prisma/client';
 import {
   ApproveTpSchema,
   ApproveTtSchema,
+  calendarDaysDiff,
   CancelTaskSchema,
+  canDo,
   canViewTask,
   ChecklistItem,
   computeQuickUpdateColor,
@@ -243,6 +245,27 @@ export class TasksService {
       ? new Date(input.dueDate)
       : new Date(startDate.getTime() + 7 * 86_400_000);
 
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(dueDate.getTime())) {
+      throw new BadRequestException('Ngày bắt đầu hoặc hạn hoàn thành không hợp lệ.');
+    }
+    if (calendarDaysDiff(dueDate, startDate) < 0) {
+      throw new BadRequestException('Hạn hoàn thành không được trước ngày bắt đầu.');
+    }
+
+    // Verify owner is an active operational staff member (TP / PP / CV)
+    const ownerUser = await this.prisma.user.findUnique({
+      where: { id: input.ownerId },
+      select: { id: true, isActive: true, systemRole: true },
+    });
+    if (!ownerUser || !ownerUser.isActive) {
+      throw new BadRequestException('Người chủ trì được chọn không tồn tại hoặc đã bị khóa.');
+    }
+    if (ownerUser.systemRole === 'LDS' || ownerUser.systemRole === 'ADMIN') {
+      throw new BadRequestException(
+        'Không thể giao chủ trì nhiệm vụ chuyên môn cho tài khoản Lãnh đạo Sở hoặc Quản trị CNTT.',
+      );
+    }
+
     const created = await this.prisma.$transaction(async (tx) => {
       const seqResult = await tx.$queryRaw<Array<{ next_seq: bigint }>>`
         SELECT nextval(pg_get_serial_sequence('tasks', 'seq_no')) AS next_seq
@@ -300,17 +323,32 @@ export class TasksService {
       return task;
     });
 
-    // Notify assigned co-owners in-app
+    // Notify primary owner & assigned co-owners in-app
+    const notificationsToCreate: Array<{
+      userId: string;
+      title: string;
+      body: string;
+      link: string;
+    }> = [];
+    if (created.ownerId !== actor.id) {
+      notificationsToCreate.push({
+        userId: created.ownerId,
+        title: `Bạn được giao chủ trì nhiệm vụ ${created.code}`,
+        body: `${created.title} (Người giao: ${actor.fullName})`,
+        link: '/my-tasks',
+      });
+    }
     for (const coId of created.coOwnerIds) {
       if (coId === actor.id) continue;
-      await this.prisma.notification.create({
-        data: {
-          userId: coId,
-          title: `Bạn được giao phối hợp nhiệm vụ ${created.code}`,
-          body: `${created.title} (Chủ trì: ${created.owner.fullName})`,
-          link: `/my-tasks`,
-        },
+      notificationsToCreate.push({
+        userId: coId,
+        title: `Bạn được giao phối hợp nhiệm vụ ${created.code}`,
+        body: `${created.title} (Chủ trì: ${created.owner.fullName})`,
+        link: '/my-tasks',
       });
+    }
+    if (notificationsToCreate.length > 0) {
+      await this.prisma.notification.createMany({ data: notificationsToCreate });
     }
 
     await this.auditService.log({
@@ -364,10 +402,72 @@ export class TasksService {
       ipAddress,
     });
 
+    const isRoomCoordinator = canDo(actor, 'assign_any').allowed;
+    const isTaskTeamLeader = Boolean(
+      task.teamId &&
+        (actor.ledTeamIds.includes(task.teamId) ||
+          task.team?.leaderId === actor.id),
+    );
+
+    // Changing teamId requires room-wide assign_any authority (prevents CV stripping teamId to bypass WAIT_TT)
+    if (input.teamId !== undefined && input.teamId !== task.teamId) {
+      await assertActionAllowed({
+        actor,
+        action: 'assign_any',
+        ctx: { teamId: input.teamId ?? null },
+        auditService: this.auditService,
+        resourceType: 'task',
+        resourceId: task.id,
+        ipAddress,
+      });
+    }
+
+    // Changing title / priority / dueDate is restricted to TP, PP_DEL(assign), TT of that team, or owner of SELF tasks
+    const isModifyingMetadata =
+      (input.title !== undefined && input.title !== task.title) ||
+      (input.priority !== undefined && input.priority !== task.priority) ||
+      (input.dueDate !== undefined &&
+        new Date(input.dueDate).getTime() !== task.dueDate.getTime());
+
+    if (isModifyingMetadata) {
+      const canModifyMetadata =
+        isRoomCoordinator ||
+        isTaskTeamLeader ||
+        (task.source === 'SELF' && task.ownerId === actor.id);
+      if (!canModifyMetadata) {
+        await this.auditService.log({
+          actorId: actor.id,
+          actorRole: actor.effectiveRole,
+          action: 'edit_task_metadata',
+          resourceType: 'task',
+          resourceId: task.id,
+          outcome: 'DENIED',
+          reason:
+            'Chuyên viên không được tự sửa tên, độ ưu tiên hoặc lùi hạn hoàn thành của nhiệm vụ được giao (Điều 5.1, Điều 8.1).',
+          ipAddress,
+        });
+        throw new ForbiddenException({
+          statusCode: 403,
+          message:
+            'Chỉ Trưởng phòng, Phó TP được ủy quyền hoặc Tổ trưởng phụ trách mới được điều chỉnh tên, mức độ ưu tiên hoặc hạn hoàn thành của nhiệm vụ được giao.',
+          regulationRef: 'Điều 5.1, Điều 7.2, Điều 8.1 Quy chế làm việc',
+        });
+      }
+      if (input.dueDate !== undefined) {
+        const parsedDue = new Date(input.dueDate);
+        if (Number.isNaN(parsedDue.getTime())) {
+          throw new BadRequestException('Hạn hoàn thành mới không hợp lệ.');
+        }
+        if (calendarDaysDiff(parsedDue, task.startDate) < 0) {
+          throw new BadRequestException('Hạn hoàn thành không được trước ngày bắt đầu.');
+        }
+      }
+    }
+
     // Reassignment requires assign_any or assign_in_team
     if (input.ownerId && input.ownerId !== task.ownerId) {
       const targetTeamId = input.teamId !== undefined ? input.teamId : task.teamId;
-      if (targetTeamId && actor.ledTeamIds.includes(targetTeamId) && actor.systemRole !== 'TP') {
+      if (targetTeamId && actor.ledTeamIds.includes(targetTeamId) && !isRoomCoordinator) {
         await assertActionAllowed({
           actor,
           action: 'assign_in_team',
@@ -403,11 +503,7 @@ export class TasksService {
 
     if (sanitizedCoOwnerIds !== undefined) {
       const canManageCoOwners =
-        actor.systemRole === 'TP' ||
-        actor.systemRole === 'ADMIN' ||
-        (actor.systemRole === 'PP' && Boolean(actor.activeDelegation?.permissions.assign)) ||
-        Boolean(task.teamId && actor.ledTeamIds.includes(task.teamId)) ||
-        task.ownerId === actor.id;
+        isRoomCoordinator || isTaskTeamLeader || task.ownerId === actor.id;
       if (!canManageCoOwners) {
         throw new ForbiddenException(
           'Chỉ Lãnh đạo phòng, Tổ trưởng phụ trách hoặc Người chủ trì mới được điều chỉnh danh sách người phối hợp.',
@@ -445,15 +541,16 @@ export class TasksService {
 
     if (sanitizedCoOwnerIds !== undefined) {
       const newlyAdded = sanitizedCoOwnerIds.filter((uid) => !task.coOwnerIds.includes(uid));
-      for (const coId of newlyAdded) {
-        if (coId === actor.id) continue;
-        await this.prisma.notification.create({
-          data: {
-            userId: coId,
-            title: `Bạn được thêm phối hợp nhiệm vụ ${updated.code}`,
-            body: `${updated.title} (Chủ trì: ${updated.owner.fullName})`,
-            link: `/my-tasks`,
-          },
+      if (newlyAdded.length > 0) {
+        await this.prisma.notification.createMany({
+          data: newlyAdded
+            .filter((coId) => coId !== actor.id)
+            .map((coId) => ({
+              userId: coId,
+              title: `Bạn được thêm phối hợp nhiệm vụ ${updated.code}`,
+              body: `${updated.title} (Chủ trì: ${updated.owner.fullName})`,
+              link: `/my-tasks`,
+            })),
         });
       }
     }
@@ -521,8 +618,10 @@ export class TasksService {
       );
     }
 
-    // Condition 2: All subtasks completed
-    const unfinishedSubtasks = task.subTasks.filter((s) => s.status !== 'COMPLETED');
+    // Condition 2: All non-canceled subtasks completed
+    const unfinishedSubtasks = task.subTasks.filter(
+      (s) => s.status !== 'COMPLETED' && s.status !== 'CANCELED',
+    );
     if (unfinishedSubtasks.length > 0) {
       throw new BadRequestException(
         `Còn ${unfinishedSubtasks.length} việc con chưa hoàn thành.`,
@@ -539,27 +638,30 @@ export class TasksService {
 
     const now = new Date();
     const updated = await this.prisma.$transaction(async (tx) => {
-      for (const doc of input.resultDocs) {
-        await tx.taskResultDoc.create({
-          data: {
-            taskId: task.id,
-            docNo: doc.docNo,
-            docDate: new Date(doc.docDate),
-            summary: doc.summary,
-            eofficeStatus: doc.eofficeStatus,
-          },
-        });
-      }
-
-      const saved = await tx.task.update({
-        where: { id: task.id },
+      const transitioned = await tx.task.updateMany({
+        where: { id: task.id, status: { in: ['NOT_STARTED', 'IN_PROGRESS'] } },
         data: {
           status: nextStatus,
           progressPct: 100,
           reportSubmittedAt: now,
+          ttApprovedAt: null,
           lastProgressUpdatedAt: now,
         },
-        include: TASK_INCLUDE,
+      });
+      if (transitioned.count === 0) {
+        throw new BadRequestException(
+          'Trạng thái nhiệm vụ đã thay đổi. Vui lòng tải lại trước khi báo cáo hoàn thành.',
+        );
+      }
+
+      await tx.taskResultDoc.createMany({
+        data: input.resultDocs.map((doc) => ({
+          taskId: task.id,
+          docNo: doc.docNo,
+          docDate: new Date(doc.docDate),
+          summary: doc.summary,
+          eofficeStatus: doc.eofficeStatus,
+        })),
       });
 
       const docNos = input.resultDocs.map((d) => d.docNo).join(', ');
@@ -574,8 +676,38 @@ export class TasksService {
         },
       });
 
-      return saved;
+      return tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        include: TASK_INCLUDE,
+      });
     });
+
+    // Notify next approver (TT or TP)
+    if (nextStatus === 'WAIT_TT' && task.team?.leaderId && task.team.leaderId !== actor.id) {
+      await this.prisma.notification.create({
+        data: {
+          userId: task.team.leaderId,
+          title: `Chờ Tổ trưởng duyệt: ${task.code}`,
+          body: `${actor.fullName} đã báo cáo hoàn thành "${task.title}".`,
+          link: '/tasks?visualState=WAIT_TT',
+        },
+      });
+    } else if (nextStatus === 'WAIT_TP') {
+      const tpUsers = await this.prisma.user.findMany({
+        where: { systemRole: 'TP', isActive: true, NOT: { id: actor.id } },
+        select: { id: true },
+      });
+      if (tpUsers.length > 0) {
+        await this.prisma.notification.createMany({
+          data: tpUsers.map((tp) => ({
+            userId: tp.id,
+            title: `Chờ Trưởng phòng duyệt: ${task.code}`,
+            body: `${actor.fullName} đã báo cáo hoàn thành "${task.title}".`,
+            link: '/tasks?visualState=WAIT_TP',
+          })),
+        });
+      }
+    }
 
     await this.auditService.log({
       actorId: actor.id,
@@ -620,25 +752,50 @@ export class TasksService {
       throw new BadRequestException('Nhiệm vụ không ở trạng thái Chờ Tổ trưởng xác nhận.');
     }
 
-    const updated = await this.prisma.task.update({
-      where: { id: task.id },
-      data: {
-        status: 'WAIT_TP',
-        ttNote: parsed.data.ttNote ?? null,
-      },
-      include: TASK_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const transitioned = await tx.task.updateMany({
+        where: { id: task.id, status: 'WAIT_TT' },
+        data: {
+          status: 'WAIT_TP',
+          ttNote: parsed.data.ttNote ?? null,
+          ttApprovedAt: new Date(),
+        },
+      });
+      if (transitioned.count === 0) {
+        throw new BadRequestException('Nhiệm vụ đã được xử lý trước đó.');
+      }
+
+      await tx.taskLog.create({
+        data: {
+          taskId: task.id,
+          actorId: actor.id,
+          logType: 'STATUS',
+          content: `Tổ trưởng ${actor.fullName} xác nhận đạt yêu cầu → Trình Trưởng phòng phê duyệt.${
+            parsed.data.ttNote ? ` Nhận xét: ${parsed.data.ttNote}` : ''
+          }`,
+        },
+      });
+
+      return tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        include: TASK_INCLUDE,
+      });
     });
 
-    await this.prisma.taskLog.create({
-      data: {
-        taskId: task.id,
-        actorId: actor.id,
-        logType: 'STATUS',
-        content: `Tổ trưởng ${actor.fullName} xác nhận đạt yêu cầu → Trình Trưởng phòng phê duyệt.${
-          parsed.data.ttNote ? ` Nhận xét: ${parsed.data.ttNote}` : ''
-        }`,
-      },
+    const tpUsers = await this.prisma.user.findMany({
+      where: { systemRole: 'TP', isActive: true },
+      select: { id: true },
     });
+    if (tpUsers.length > 0) {
+      await this.prisma.notification.createMany({
+        data: tpUsers.map((tp) => ({
+          userId: tp.id,
+          title: `Tổ trưởng đã duyệt — Chờ TP xác nhận: ${task.code}`,
+          body: `${actor.fullName} trình duyệt hoàn thành nhiệm vụ "${task.title}".`,
+          link: '/tasks?visualState=WAIT_TP',
+        })),
+      });
+    }
 
     await this.auditService.log({
       actorId: actor.id,
@@ -686,24 +843,49 @@ export class TasksService {
     }
 
     // PRD Section 4.1: Returning keeps due_date unchanged and increments returnedCount
-    const updated = await this.prisma.task.update({
-      where: { id: task.id },
-      data: {
-        status: 'IN_PROGRESS',
-        returnedCount: { increment: 1 },
-        ttNote: parsed.data.reason,
-      },
-      include: TASK_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const transitioned = await tx.task.updateMany({
+        where: { id: task.id, status: 'WAIT_TT' },
+        data: {
+          status: 'IN_PROGRESS',
+          returnedCount: { increment: 1 },
+          ttNote: parsed.data.reason,
+        },
+      });
+      if (transitioned.count === 0) {
+        throw new BadRequestException('Nhiệm vụ đã được xử lý trước đó.');
+      }
+
+      const next = await tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        include: TASK_INCLUDE,
+      });
+
+      await tx.taskLog.create({
+        data: {
+          taskId: task.id,
+          actorId: actor.id,
+          logType: 'STATUS',
+          content: `Tổ trưởng ${actor.fullName} yêu cầu chỉnh sửa / trả lại (lần ${next.returnedCount}, giữ nguyên hạn cuối): ${parsed.data.reason}`,
+        },
+      });
+
+      return tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        include: TASK_INCLUDE,
+      });
     });
 
-    await this.prisma.taskLog.create({
-      data: {
-        taskId: task.id,
-        actorId: actor.id,
-        logType: 'STATUS',
-        content: `Tổ trưởng ${actor.fullName} yêu cầu chỉnh sửa / trả lại (lần ${updated.returnedCount}, giữ nguyên hạn cuối): ${parsed.data.reason}`,
-      },
-    });
+    if (task.ownerId !== actor.id) {
+      await this.prisma.notification.create({
+        data: {
+          userId: task.ownerId,
+          title: `Tổ trưởng trả lại nhiệm vụ ${task.code}`,
+          body: `Lý do: ${parsed.data.reason}`,
+          link: '/my-tasks',
+        },
+      });
+    }
 
     return this.enrichTask(updated);
   }
@@ -737,28 +919,48 @@ export class TasksService {
     }
 
     const onBehalf = Boolean(actor.systemRole === 'PP' && actor.activeDelegation);
-    const updated = await this.prisma.task.update({
-      where: { id: task.id },
-      data: {
-        status: 'COMPLETED',
-        completedAt: new Date(),
-        qualityRating: parsed.data.qualityRating,
-        tpNote: parsed.data.tpNote ?? null,
-      },
-      include: TASK_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const transitioned = await tx.task.updateMany({
+        where: { id: task.id, status: 'WAIT_TP' },
+        data: {
+          status: 'COMPLETED',
+          completedAt: new Date(),
+          qualityRating: parsed.data.qualityRating,
+          tpNote: parsed.data.tpNote ?? null,
+        },
+      });
+      if (transitioned.count === 0) {
+        throw new BadRequestException('Nhiệm vụ đã được phê duyệt hoặc thay đổi trạng thái trước đó.');
+      }
+
+      await tx.taskLog.create({
+        data: {
+          taskId: task.id,
+          actorId: actor.id,
+          onBehalfOfTp: onBehalf,
+          logType: 'STATUS',
+          content: `${onBehalf ? '[Điều hành thay Trưởng phòng] ' : ''}${actor.fullName} xác nhận HOÀN THÀNH (${parsed.data.qualityRating}/5★) và khóa nhiệm vụ.${
+            parsed.data.tpNote ? ` Nhận xét: ${parsed.data.tpNote}` : ''
+          }`,
+        },
+      });
+
+      return tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        include: TASK_INCLUDE,
+      });
     });
 
-    await this.prisma.taskLog.create({
-      data: {
-        taskId: task.id,
-        actorId: actor.id,
-        onBehalfOfTp: onBehalf,
-        logType: 'STATUS',
-        content: `${onBehalf ? '[Điều hành thay Trưởng phòng] ' : ''}${actor.fullName} xác nhận HOÀN THÀNH (${parsed.data.qualityRating}/5★) và khóa nhiệm vụ.${
-          parsed.data.tpNote ? ` Nhận xét: ${parsed.data.tpNote}` : ''
-        }`,
-      },
-    });
+    if (task.ownerId !== actor.id) {
+      await this.prisma.notification.create({
+        data: {
+          userId: task.ownerId,
+          title: `Đã duyệt hoàn thành nhiệm vụ ${task.code} (${parsed.data.qualityRating}/5★)`,
+          body: `${actor.fullName} đã xác nhận hoàn thành "${task.title}".`,
+          link: '/my-tasks',
+        },
+      });
+    }
 
     await this.auditService.log({
       actorId: actor.id,
@@ -804,25 +1006,50 @@ export class TasksService {
     }
 
     const onBehalf = Boolean(actor.systemRole === 'PP' && actor.activeDelegation);
-    const updated = await this.prisma.task.update({
-      where: { id: task.id },
-      data: {
-        status: 'IN_PROGRESS',
-        returnedCount: { increment: 1 },
-        tpNote: parsed.data.reason,
-      },
-      include: TASK_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const transitioned = await tx.task.updateMany({
+        where: { id: task.id, status: 'WAIT_TP' },
+        data: {
+          status: 'IN_PROGRESS',
+          returnedCount: { increment: 1 },
+          tpNote: parsed.data.reason,
+        },
+      });
+      if (transitioned.count === 0) {
+        throw new BadRequestException('Nhiệm vụ đã được xử lý trước đó.');
+      }
+
+      const next = await tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        select: { returnedCount: true },
+      });
+
+      await tx.taskLog.create({
+        data: {
+          taskId: task.id,
+          actorId: actor.id,
+          onBehalfOfTp: onBehalf,
+          logType: 'STATUS',
+          content: `${onBehalf ? '[Điều hành thay Trưởng phòng] ' : ''}${actor.fullName} trả lại để hoàn thiện (lần ${next.returnedCount}, giữ nguyên hạn cuối): ${parsed.data.reason}`,
+        },
+      });
+
+      return tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        include: TASK_INCLUDE,
+      });
     });
 
-    await this.prisma.taskLog.create({
-      data: {
-        taskId: task.id,
-        actorId: actor.id,
-        onBehalfOfTp: onBehalf,
-        logType: 'STATUS',
-        content: `${onBehalf ? '[Điều hành thay Trưởng phòng] ' : ''}${actor.fullName} trả lại để hoàn thiện (lần ${updated.returnedCount}, giữ nguyên hạn cuối): ${parsed.data.reason}`,
-      },
-    });
+    if (task.ownerId !== actor.id) {
+      await this.prisma.notification.create({
+        data: {
+          userId: task.ownerId,
+          title: `Trưởng phòng trả lại nhiệm vụ ${task.code}`,
+          body: `Lý do: ${parsed.data.reason}`,
+          link: '/my-tasks',
+        },
+      });
+    }
 
     return this.enrichTask(updated);
   }
@@ -854,23 +1081,43 @@ export class TasksService {
       throw new BadRequestException('Không thể hủy nhiệm vụ đã hoàn thành hoặc đã hủy.');
     }
 
-    const updated = await this.prisma.task.update({
-      where: { id: task.id },
-      data: {
-        status: 'CANCELED',
-        cancelReason: parsed.data.cancelReason,
-      },
-      include: TASK_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const transitioned = await tx.task.updateMany({
+        where: { id: task.id, status: { notIn: ['COMPLETED', 'CANCELED'] } },
+        data: {
+          status: 'CANCELED',
+          cancelReason: parsed.data.cancelReason,
+        },
+      });
+      if (transitioned.count === 0) {
+        throw new BadRequestException('Nhiệm vụ đã hoàn thành hoặc đã hủy trước đó.');
+      }
+
+      await tx.taskLog.create({
+        data: {
+          taskId: task.id,
+          actorId: actor.id,
+          logType: 'STATUS',
+          content: `Trưởng phòng ${actor.fullName} đã HỦY nhiệm vụ ${task.code} (mã NV không tái sử dụng). Lý do: ${parsed.data.cancelReason}`,
+        },
+      });
+
+      return tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        include: TASK_INCLUDE,
+      });
     });
 
-    await this.prisma.taskLog.create({
-      data: {
-        taskId: task.id,
-        actorId: actor.id,
-        logType: 'STATUS',
-        content: `Trưởng phòng ${actor.fullName} đã HỦY nhiệm vụ ${task.code} (mã NV không tái sử dụng). Lý do: ${parsed.data.cancelReason}`,
-      },
-    });
+    if (task.ownerId !== actor.id) {
+      await this.prisma.notification.create({
+        data: {
+          userId: task.ownerId,
+          title: `Nhiệm vụ ${task.code} đã bị hủy`,
+          body: `Lý do: ${parsed.data.cancelReason}`,
+          link: '/tasks',
+        },
+      });
+    }
 
     await this.auditService.log({
       actorId: actor.id,

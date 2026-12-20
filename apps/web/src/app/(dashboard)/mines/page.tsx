@@ -93,6 +93,12 @@ interface FacetCount {
 
 interface MinesResponse {
   items: MineItem[];
+  pagination?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
   summary: {
     totalAll: number;
     total: number;
@@ -206,6 +212,47 @@ export default function MinesPage() {
 
   // Detail & History modal
   const [historyMine, setHistoryMine] = useState<MineItem | null>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const facetsLoadedRef = useRef(false);
+
+  // Debounce search text (300ms) to avoid spamming API on every keystroke
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // Reset to page 1 when any filter or pageSize changes
+  useEffect(() => {
+    setPage(1);
+  }, [
+    debouncedSearch,
+    mineGroup,
+    mineralType,
+    recordType,
+    oldDistrict,
+    commune,
+    statusFilter,
+    grantMethod,
+    expiryFilter,
+    ownerId,
+    pageSize,
+  ]);
+
+  const openHistoryModal = useCallback(async (mine: MineItem) => {
+    setDetailError(null);
+    setDetailNotice(null);
+    setHistoryMine(mine);
+    setLoadingHistory(true);
+    try {
+      const full = await apiFetch<MineItem>(`/mines/${mine.id}`);
+      setHistoryMine(full);
+    } catch {
+      // keep list snapshot if detail fetch fails
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, []);
 
   // Create / Edit Mine modal
   const [editingMine, setEditingMine] = useState<MineItem | 'NEW' | null>(null);
@@ -255,7 +302,7 @@ export default function MinesPage() {
 
   const buildFilterQueryString = useCallback(() => {
     const qs = new URLSearchParams();
-    if (search.trim()) qs.set('search', search.trim());
+    if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
     if (mineGroup !== 'ALL') qs.set('mineGroup', mineGroup);
     if (mineralType !== 'ALL') qs.set('mineralType', mineralType);
     if (recordType !== 'ALL') qs.set('recordType', recordType);
@@ -267,7 +314,7 @@ export default function MinesPage() {
     if (ownerId !== 'ALL') qs.set('ownerId', ownerId);
     return qs.toString() ? `?${qs.toString()}` : '';
   }, [
-    search,
+    debouncedSearch,
     mineGroup,
     mineralType,
     recordType,
@@ -279,28 +326,68 @@ export default function MinesPage() {
     ownerId,
   ]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const qStr = buildFilterQueryString();
-      const res = await apiFetch<MinesResponse>(`/mines${qStr}`);
-      setData(res);
-    } catch (err: any) {
-      setError(err?.message ?? 'Không thể tải CSDL mỏ khoáng sản.');
-    } finally {
-      setLoading(false);
-    }
-  }, [buildFilterQueryString]);
+  const load = useCallback(
+    async (opts?: { refreshFacets?: boolean; signal?: AbortSignal }) => {
+      const refreshFacets = opts?.refreshFacets ?? true;
+      setLoading(true);
+      try {
+        const baseQs = buildFilterQueryString();
+        const qs = new URLSearchParams(baseQs.startsWith('?') ? baseQs.slice(1) : baseQs);
+        if (pageSize > 0) {
+          qs.set('page', String(page));
+          qs.set('pageSize', String(pageSize));
+        }
+        if (!refreshFacets && facetsLoadedRef.current) {
+          qs.set('includeFacets', 'false');
+        }
+        const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await apiFetch<Partial<MinesResponse> & { items: MineItem[]; summary: MinesResponse['summary']; permissions: MinesResponse['permissions'] }>(
+          `/mines${querySuffix}`,
+          { signal: opts?.signal },
+        );
+        if (opts?.signal?.aborted) return;
+        if (res.facets) {
+          facetsLoadedRef.current = true;
+        }
+        setData((prev) => ({
+          items: res.items,
+          pagination: res.pagination,
+          summary: res.summary,
+          permissions: res.permissions,
+          facets: res.facets ?? prev?.facets ?? {
+            mineGroups: [],
+            mineralTypes: [],
+            oldDistricts: [],
+            communes: [],
+            grantMethods: [],
+            statuses: [],
+            locationPairs: [],
+          },
+          mineralTypeCatalog: res.mineralTypeCatalog ?? prev?.mineralTypeCatalog ?? [],
+          mineGroups: res.mineGroups ?? prev?.mineGroups ?? [...DEFAULT_MINE_GROUPS],
+        }));
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+        setError(err?.message ?? 'Không thể tải CSDL mỏ khoáng sản.');
+      } finally {
+        if (!opts?.signal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [buildFilterQueryString, page, pageSize],
+  );
 
   useEffect(() => {
     apiFetch<StaffMember[]>('/users')
-      .then((u) => setStaff(u.filter((x) => x.systemRole !== 'LDS')))
+      .then((u) => setStaff(u.filter((x) => x.systemRole !== 'LDS' && x.systemRole !== 'ADMIN')))
       .catch(() => {});
   }, []);
 
   useEffect(() => {
-    setPage(1);
-    load();
+    const controller = new AbortController();
+    load({ refreshFacets: !facetsLoadedRef.current, signal: controller.signal });
+    return () => controller.abort();
   }, [load]);
 
   const activeFilterCount = useMemo(() => {
@@ -351,14 +438,18 @@ export default function MinesPage() {
     return map;
   }, [data?.mineralTypeCatalog]);
 
-  // Pagination slice
+  // Server-paginated items (falls back to client slice if pageSize === 0 "Tất cả")
   const items = data?.items ?? [];
-  const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(items.length / pageSize));
+  const totalPages = data?.pagination
+    ? data.pagination.totalPages
+    : pageSize === 0
+      ? 1
+      : Math.max(1, Math.ceil(items.length / pageSize));
   const pagedItems = useMemo(() => {
-    if (pageSize === 0) return items;
+    if (data?.pagination || pageSize === 0) return items;
     const start = (page - 1) * pageSize;
     return items.slice(start, start + pageSize);
-  }, [items, page, pageSize]);
+  }, [data?.pagination, items, page, pageSize]);
 
   // Quick group tabs counts from facets
   const groupCountMap = useMemo(() => {
@@ -1497,7 +1588,7 @@ export default function MinesPage() {
                         <div className="flex items-center justify-end gap-1 flex-wrap">
                           <button
                             type="button"
-                            onClick={() => setHistoryMine(m)}
+                            onClick={() => openHistoryModal(m)}
                             title="Xem chi tiết & lịch sử thay đổi"
                             className="px-2 py-1 rounded-lg border text-xs cursor-pointer hover:opacity-80"
                             style={{ borderColor: 'var(--border-subtle)' }}
@@ -1657,7 +1748,7 @@ export default function MinesPage() {
                 <div className="flex flex-wrap gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                   <button
                     type="button"
-                    onClick={() => setHistoryMine(m)}
+                    onClick={() => openHistoryModal(m)}
                     className="px-3 py-1.5 rounded-xl border text-xs font-medium cursor-pointer"
                     style={{ borderColor: 'var(--border-subtle)' }}
                   >
@@ -1712,7 +1803,10 @@ export default function MinesPage() {
       </div>
 
       {/* Pagination Controls */}
-      {items.length > 0 && (
+      {(() => {
+        const totalFiltered = data?.pagination?.total ?? data?.summary.total ?? items.length;
+        if (totalFiltered === 0) return null;
+        return (
         <div
           className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl border text-sm"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
@@ -1722,9 +1816,9 @@ export default function MinesPage() {
               Hiển thị{' '}
               <strong>
                 {pageSize === 0 ? 1 : (page - 1) * pageSize + 1}–
-                {pageSize === 0 ? items.length : Math.min(page * pageSize, items.length)}
+                {pageSize === 0 ? totalFiltered : Math.min(page * pageSize, totalFiltered)}
               </strong>{' '}
-              trong tổng số <strong>{items.length}</strong> hồ sơ
+              trong tổng số <strong>{totalFiltered}</strong> hồ sơ
             </span>
             <select
               value={pageSize}
@@ -1741,7 +1835,7 @@ export default function MinesPage() {
               <option value={25}>25 / trang</option>
               <option value={50}>50 / trang</option>
               <option value={100}>100 / trang</option>
-              <option value={0}>Tất cả ({items.length})</option>
+              <option value={0}>Tất cả ({totalFiltered})</option>
             </select>
           </div>
 
@@ -1771,7 +1865,8 @@ export default function MinesPage() {
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================
           MODAL 1: QUẢN LÝ DANH MỤC LOẠI KHOÁNG SẢN (THÊM / SỬA / BỚT)
@@ -2712,24 +2807,32 @@ export default function MinesPage() {
               )}
 
               <div>
-                <h3 className="text-sm font-bold mb-2">Lịch sử cập nhật ({historyMine.history.length})</h3>
-                <div className="space-y-2">
-                  {historyMine.history.map((h, i) => (
-                    <div
-                      key={i}
-                      className="p-3 rounded-xl border text-xs space-y-0.5"
-                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
-                    >
-                      <div className="flex items-center justify-between gap-2 font-semibold">
-                        <span>{h.actorName}</span>
-                        <span style={{ color: 'var(--text-muted)' }}>
-                          {new Date(h.at).toLocaleString('vi-VN')}
-                        </span>
+                <h3 className="text-sm font-bold mb-2">
+                  Lịch sử cập nhật ({loadingHistory ? '...' : historyMine.history.length})
+                </h3>
+                {loadingHistory ? (
+                  <div className="text-xs py-3" style={{ color: 'var(--text-muted)' }}>
+                    Đang tải lịch sử thay đổi...
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {historyMine.history.map((h, i) => (
+                      <div
+                        key={i}
+                        className="p-3 rounded-xl border text-xs space-y-0.5"
+                        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span>{h.actorName}</span>
+                          <span style={{ color: 'var(--text-muted)' }}>
+                            {new Date(h.at).toLocaleString('vi-VN')}
+                          </span>
+                        </div>
+                        <div className="break-words">{h.summary}</div>
                       </div>
-                      <div className="break-words">{h.summary}</div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>

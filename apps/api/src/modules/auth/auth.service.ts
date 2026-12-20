@@ -20,6 +20,9 @@ import { AuthenticatedUser } from '../../common/decorators/current-user.decorato
 const MAX_FAILED_LOGINS = 5;
 const LOCKOUT_MINUTES = 15;
 const RESET_COOLDOWN_MINUTES = 30;
+const GENERIC_LOGIN_ERROR = 'Tên đăng nhập hoặc mật khẩu không đúng.';
+const GENERIC_RESET_MESSAGE =
+  'Nếu email tồn tại trong hệ thống, yêu cầu đặt lại mật khẩu đã được ghi nhận vào hàng đợi gửi email công vụ.';
 
 @Injectable()
 export class AuthService {
@@ -29,10 +32,23 @@ export class AuthService {
     private readonly auditService: AuditService,
   ) {}
 
+  async getMe(actor: AuthenticatedUser) {
+    const row = await this.prisma.user.findUnique({
+      where: { id: actor.id },
+      select: { avatarUrl: true },
+    });
+    return {
+      ...actor,
+      avatarUrl: row?.avatarUrl ?? null,
+    };
+  }
+
   async login(rawInput: unknown, ipAddress?: string) {
     const parsed = LoginSchema.safeParse(rawInput);
     if (!parsed.success) {
-      throw new BadRequestException(parsed.error.issues[0]?.message ?? 'Dữ liệu đăng nhập không hợp lệ.');
+      throw new BadRequestException(
+        parsed.error.issues[0]?.message ?? 'Dữ liệu đăng nhập không hợp lệ.',
+      );
     }
 
     const { username, password } = parsed.data;
@@ -45,7 +61,8 @@ export class AuthService {
         teamMemberships: { select: { teamId: true } },
         delegationsRecv: {
           where: {
-            status: 'ACTIVE',
+            status: { in: ['ACTIVE', 'SCHEDULED'] },
+            revokedAt: null,
             startsAt: { lte: now },
             endsAt: { gte: now },
           },
@@ -59,17 +76,19 @@ export class AuthService {
       await this.auditService.log({
         action: 'auth.login',
         resourceType: 'user',
-        resourceId: username,
+        resourceId: username.slice(0, 100),
         outcome: 'FAILED',
         reason: 'Tài khoản không tồn tại hoặc ngừng hoạt động',
         ipAddress,
       });
-      throw new UnauthorizedException('Tên đăng nhập hoặc mật khẩu không đúng.');
+      throw new UnauthorizedException(GENERIC_LOGIN_ERROR);
     }
 
     // PRD M01: 15-minute lockout after 5 consecutive failed attempts
     if (user.lockedUntil && user.lockedUntil > now) {
-      const remainingMin = Math.ceil((user.lockedUntil.getTime() - now.getTime()) / 60_000);
+      const remainingMin = Math.ceil(
+        (user.lockedUntil.getTime() - now.getTime()) / 60_000,
+      );
       await this.auditService.log({
         actorId: user.id,
         actorRole: user.systemRole,
@@ -81,23 +100,30 @@ export class AuthService {
         ipAddress,
       });
       throw new UnauthorizedException(
-        `Tài khoản tạm khóa 15 phút do nhập sai mật khẩu quá 5 lần. Vui lòng thử lại sau ${remainingMin} phút.`,
+        `Tài khoản tạm khóa 15 phút do nhập sai mật khẩu nhiều lần. Vui lòng thử lại sau ${remainingMin} phút.`,
       );
     }
 
     const match = await bcrypt.compare(password, user.passwordHash);
     if (!match) {
-      const nextCount = user.failedLoginCount + 1;
-      const shouldLock = nextCount >= MAX_FAILED_LOGINS;
-      await this.prisma.user.update({
+      // Atomic increment prevents parallel brute-force race conditions
+      const incremented = await this.prisma.user.update({
         where: { id: user.id },
-        data: {
-          failedLoginCount: shouldLock ? 0 : nextCount,
-          lockedUntil: shouldLock
-            ? new Date(now.getTime() + LOCKOUT_MINUTES * 60_000)
-            : null,
-        },
+        data: { failedLoginCount: { increment: 1 } },
+        select: { failedLoginCount: true },
       });
+      const nextCount = incremented.failedLoginCount;
+      const shouldLock = nextCount >= MAX_FAILED_LOGINS;
+
+      if (shouldLock) {
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: {
+            failedLoginCount: 0,
+            lockedUntil: new Date(now.getTime() + LOCKOUT_MINUTES * 60_000),
+          },
+        });
+      }
 
       await this.auditService.log({
         actorId: user.id,
@@ -118,9 +144,8 @@ export class AuthService {
         );
       }
 
-      throw new UnauthorizedException(
-        `Tên đăng nhập hoặc mật khẩu không đúng (còn ${MAX_FAILED_LOGINS - nextCount} lần thử trước khi tạm khóa).`,
-      );
+      // Unified generic error prevents username enumeration
+      throw new UnauthorizedException(GENERIC_LOGIN_ERROR);
     }
 
     // Reset lockout counter on valid login
@@ -141,7 +166,8 @@ export class AuthService {
           startsAt: rawDelegation.startsAt.toISOString(),
           endsAt: rawDelegation.endsAt.toISOString(),
           reason: rawDelegation.reason,
-          permissions: (rawDelegation.permissions ?? {}) as unknown as DelegationPermissions,
+          permissions: (rawDelegation.permissions ??
+            {}) as unknown as DelegationPermissions,
         }
       : null;
 
@@ -151,12 +177,16 @@ export class AuthService {
       ledTeamIds: user.ledTeams.map((t) => t.id),
       memberTeamIds: user.teamMemberships.map((m) => m.teamId),
       activeDelegation,
-      permissionOverrides: (user.permissionOverrides ?? {}) as Record<string, boolean>,
+      permissionOverrides: (user.permissionOverrides ?? {}) as Record<
+        string,
+        boolean
+      >,
     };
 
     const accessToken = await this.jwtService.signAsync({
       sub: user.id,
       username: user.username,
+      tv: user.tokenVersion,
     });
 
     await this.auditService.log({
@@ -209,9 +239,17 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 10);
-    await this.prisma.user.update({
+    // Increment tokenVersion so all previously issued JWTs are invalidated immediately
+    const updated = await this.prisma.user.update({
       where: { id: actor.id },
-      data: { passwordHash },
+      data: { passwordHash, tokenVersion: { increment: 1 } },
+      select: { id: true, username: true, tokenVersion: true },
+    });
+
+    const accessToken = await this.jwtService.signAsync({
+      sub: updated.id,
+      username: updated.username,
+      tv: updated.tokenVersion,
     });
 
     await this.auditService.log({
@@ -221,32 +259,37 @@ export class AuthService {
       resourceType: 'user',
       resourceId: actor.id,
       outcome: 'ALLOWED',
-      reason: 'Đổi mật khẩu thành công (đạt chuẩn TK-03)',
+      reason: 'Đổi mật khẩu thành công (chuẩn TK-03) & thu hồi các phiên đăng nhập cũ',
       ipAddress,
     });
 
-    return { success: true, message: 'Đổi mật khẩu thành công.' };
+    return {
+      success: true,
+      accessToken,
+      message: 'Đổi mật khẩu thành công. Các phiên đăng nhập cũ đã được thu hồi.',
+    };
   }
 
   async requestPasswordReset(email: string, ipAddress?: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { email: email.trim().toLowerCase() },
-    });
-    if (!user) {
-      return {
-        success: true,
-        message: 'Nếu email tồn tại trong hệ thống, hướng dẫn đặt lại mật khẩu đã được gửi.',
-      };
+    const normalized = email.trim().toLowerCase();
+    const user = normalized
+      ? await this.prisma.user.findUnique({
+          where: { email: normalized },
+        })
+      : null;
+
+    if (!user || !user.isActive) {
+      return { success: true, message: GENERIC_RESET_MESSAGE };
     }
 
     const now = new Date();
+    // Respect 30-minute cooldown silently without revealing account existence
     if (
       user.lastResetSentAt &&
-      now.getTime() - user.lastResetSentAt.getTime() < RESET_COOLDOWN_MINUTES * 60_000
+      now.getTime() - user.lastResetSentAt.getTime() <
+        RESET_COOLDOWN_MINUTES * 60_000
     ) {
-      throw new BadRequestException(
-        'Mỗi tài khoản chỉ được yêu cầu đặt lại mật khẩu 01 lần trong 30 phút (PRD M01).',
-      );
+      return { success: true, message: GENERIC_RESET_MESSAGE };
     }
 
     await this.prisma.user.update({
@@ -275,10 +318,7 @@ export class AuthService {
       ipAddress,
     });
 
-    return {
-      success: true,
-      message: 'Yêu cầu đặt lại mật khẩu đã được ghi nhận vào hàng đợi gửi email công vụ.',
-    };
+    return { success: true, message: GENERIC_RESET_MESSAGE };
   }
 
   async updatePreferences(
@@ -312,16 +352,21 @@ export class AuthService {
         data.avatarUrl = null;
       } else if (typeof body.avatarUrl === 'string') {
         const val = body.avatarUrl.trim();
-        const isValidDataUri = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(val);
-        const isValidHttpUrl = /^https?:\/\/.{4,1000}$/i.test(val);
-        if (!isValidDataUri && !isValidHttpUrl) {
+        const isValidDataUri =
+          /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(
+            val,
+          );
+        // Only allow HTTPS external URLs without whitespace or HTML-breaking chars
+        const isValidHttpsUrl =
+          /^https:\/\/[^\s"'<>]{4,1000}$/i.test(val);
+        if (!isValidDataUri && !isValidHttpsUrl) {
           throw new BadRequestException(
             'Định dạng ảnh đại diện không hợp lệ. Vui lòng chọn tệp PNG, JPG, WEBP hoặc GIF.',
           );
         }
-        if (val.length > 450_000) {
+        if (val.length > 350_000) {
           throw new BadRequestException(
-            'Ảnh đại diện quá lớn (tối đa ~300KB sau nén). Vui lòng chọn ảnh nhỏ hơn.',
+            'Ảnh đại diện quá lớn (tối đa ~250KB sau nén). Vui lòng chọn ảnh nhỏ hơn.',
           );
         }
         data.avatarUrl = val;
@@ -378,7 +423,7 @@ export class AuthService {
         officialTitle: true,
         systemRole: true,
         areaSummary: true,
-        ledTeams: { select: { name: true } },
+        ledTeams: { where: { isArchived: false }, select: { name: true } },
       },
     });
     return users;

@@ -8,7 +8,7 @@ import {
   toVietnamDateKey,
   VISUAL_STATE_META,
 } from '@qlcv/shared';
-import { apiFetch, StaffMember, TaskItem, TeamItem } from '@/lib/api';
+import { apiFetch, resolveAvatarUrl, StaffMember, TaskItem, TeamItem } from '@/lib/api';
 import { useAuth } from '@/components/AuthProvider';
 import { useTheme } from '@/components/ThemeProvider';
 import { TaskDetailDrawer } from '@/components/TaskDetailDrawer';
@@ -843,7 +843,7 @@ export default function DashboardPage() {
                   <div className="flex items-center gap-2.5 min-w-0">
                     {s.avatarUrl ? (
                       <img
-                        src={s.avatarUrl}
+                        src={resolveAvatarUrl(s.avatarUrl) ?? undefined}
                         alt={s.fullName}
                         className="w-8 h-8 rounded-full object-cover shrink-0"
                       />

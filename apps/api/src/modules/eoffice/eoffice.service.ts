@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma, TaskPriority, TaskType } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
@@ -11,6 +12,7 @@ import {
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { assertActionAllowed } from '../../common/guards/rbac.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { hasXlsxMagicBytes } from '../../common/utils/excel.util';
 import { AuditService } from '../audit/audit.service';
 
 const AREA_KEYWORDS: Array<{ keywords: string[]; username: string; teamHint?: string }> = [
@@ -251,19 +253,25 @@ export class EofficeService {
         if (hasValue) rows.push(rowObj);
       }
     } else if (nameLower.endsWith('.xlsx')) {
+      if (!hasXlsxMagicBytes(file.buffer)) {
+        throw new BadRequestException(
+          'Tệp không đúng định dạng Excel (.xlsx) hợp lệ.',
+        );
+      }
       const wb = new ExcelJS.Workbook();
       await wb.xlsx.load(file.buffer as any);
       const ws = wb.worksheets[0];
       if (!ws || ws.rowCount < 2) {
         throw new BadRequestException('Tệp Excel không có dữ liệu hoặc thiếu dòng tiêu đề.');
       }
+      const maxRow = Math.min(ws.rowCount, 2001);
       const headerRow = ws.getRow(1);
-      const colCount = Math.max(headerRow.cellCount, ws.columnCount);
+      const colCount = Math.min(Math.max(headerRow.cellCount, ws.columnCount), 60);
       for (let c = 1; c <= colCount; c++) {
         const raw = headerRow.getCell(c).text?.trim();
         headers.push(raw || `Cột ${c}`);
       }
-      for (let r = 2; r <= ws.rowCount; r++) {
+      for (let r = 2; r <= maxRow; r++) {
         const excelRow = ws.getRow(r);
         const rowObj: Record<string, string> = {};
         let hasValue = false;
@@ -283,6 +291,12 @@ export class EofficeService {
     } else {
       throw new BadRequestException(
         'Định dạng chưa hỗ trợ trực tiếp. Vui lòng lưu tệp eOffice dưới dạng .xlsx hoặc .csv (UTF-8).',
+      );
+    }
+
+    if (rows.length > 2000) {
+      throw new BadRequestException(
+        'Mỗi lần nhập eOffice tối đa 2.000 dòng để đảm bảo tốc độ và ổn định hệ thống.',
       );
     }
 
@@ -327,7 +341,7 @@ export class EofficeService {
 
     const [users, teams, existingTasks] = await Promise.all([
       this.prisma.user.findMany({
-        where: { isActive: true, systemRole: { not: 'LDS' } },
+        where: { isActive: true, systemRole: { in: ['TP', 'PP', 'CV'] } },
         select: { id: true, username: true, fullName: true, officialTitle: true, areaSummary: true },
       }),
       this.prisma.team.findMany({
@@ -467,24 +481,78 @@ export class EofficeService {
       );
     }
 
+    const items = parsed.data.items;
+    if (items.length > 500) {
+      throw new BadRequestException(
+        'Mỗi lượt xác nhận nhập tối đa 500 nhiệm vụ để đảm bảo ổn định giao dịch.',
+      );
+    }
+
+    // Validate all target owners exist, are active, and are operational staff (TP / PP / CV)
+    const uniqueOwnerIds = [...new Set(items.map((i) => i.ownerId))];
+    const validOwners = await this.prisma.user.findMany({
+      where: {
+        id: { in: uniqueOwnerIds },
+        isActive: true,
+        systemRole: { in: ['TP', 'PP', 'CV'] },
+      },
+      select: { id: true },
+    });
+    const validOwnerSet = new Set(validOwners.map((u) => u.id));
+    if (uniqueOwnerIds.some((uid) => !validOwnerSet.has(uid))) {
+      throw new BadRequestException(
+        'Danh sách chứa người chủ trì không hợp lệ, đã bị khóa hoặc không thuộc nhóm cán bộ chuyên môn (TP/PP/CV).',
+      );
+    }
+
     const onBehalf = Boolean(actor.systemRole === 'PP' && actor.activeDelegation);
     const now = new Date();
 
-    const createdTasks = await this.prisma.$transaction(async (tx) => {
-      const results = [];
-      for (const item of parsed.data.items) {
-        const seqResult = await tx.$queryRaw<Array<{ next_seq: bigint }>>`
+    const createdTasks = await this.prisma.$transaction(
+      async (tx) => {
+        // Allocate N sequence numbers in a single round-trip instead of N sequential queries
+        const seqRows = await tx.$queryRaw<Array<{ next_seq: bigint }>>`
           SELECT nextval(pg_get_serial_sequence('tasks', 'seq_no')) AS next_seq
+          FROM generate_series(1, ${items.length})
         `;
-        const seqNo = Number(seqResult[0].next_seq);
-        const code = `NV-${String(seqNo).padStart(4, '0')}`;
 
-        const dueDate = item.dueDate
-          ? new Date(`${item.dueDate.slice(0, 10)}T17:00:00+07:00`)
-          : new Date(now.getTime() + 7 * 86_400_000);
+        const defaultChecklist = [
+          { id: 'c1', text: 'Nghiên cứu văn bản đến từ eOffice', done: false },
+          { id: 'c2', text: 'Dự thảo văn bản xử lý trên eOffice', done: false },
+        ];
 
-        const task = await tx.task.create({
-          data: {
+        const taskPayloads: Prisma.TaskCreateManyInput[] = [];
+        const logPayloads: Prisma.TaskLogCreateManyInput[] = [];
+        const notifPayloads: Prisma.NotificationCreateManyInput[] = [];
+        const summaryResults: Array<{
+          id: string;
+          code: string;
+          title: string;
+          docInNo: string | null;
+          dueDate: Date;
+          ownerId: string;
+          source: 'EOFFICE';
+        }> = [];
+
+        for (let idx = 0; idx < items.length; idx++) {
+          const item = items[idx];
+          const seqNo = Number(seqRows[idx].next_seq);
+          const code = `NV-${String(seqNo).padStart(4, '0')}`;
+          const taskId = randomUUID();
+          const parsedDue = item.dueDate
+            ? new Date(`${item.dueDate.slice(0, 10)}T17:00:00+07:00`)
+            : null;
+          const dueDate =
+            parsedDue && !Number.isNaN(parsedDue.getTime())
+              ? parsedDue
+              : new Date(now.getTime() + 7 * 86_400_000);
+
+          const cleanCoOwners = [...new Set(item.coOwnerIds ?? [])].filter(
+            (uid) => uid !== item.ownerId,
+          );
+
+          taskPayloads.push({
+            id: taskId,
             seqNo,
             code,
             title: item.title,
@@ -496,53 +564,57 @@ export class EofficeService {
             orgName: item.orgName ?? null,
             ownerId: item.ownerId,
             createdById: actor.id,
-            coOwnerIds: item.coOwnerIds,
+            coOwnerIds: cleanCoOwners,
             teamId: item.teamId ?? null,
             startDate: now,
             dueDate,
             status: 'NOT_STARTED',
             progressPct: 0,
-            checklist: [
-              { id: 'c1', text: 'Nghiên cứu văn bản đến từ eOffice', done: false },
-              { id: 'c2', text: 'Dự thảo văn bản xử lý trên eOffice', done: false },
-            ],
-          },
-          select: {
-            id: true,
-            code: true,
-            title: true,
-            docInNo: true,
-            dueDate: true,
-            ownerId: true,
-            source: true,
-          },
-        });
+            checklist: defaultChecklist as Prisma.InputJsonValue,
+          });
 
-        await tx.taskLog.create({
-          data: {
-            taskId: task.id,
+          logPayloads.push({
+            taskId,
             actorId: actor.id,
             onBehalfOfTp: onBehalf,
             logType: 'ASSIGN',
             content: `${onBehalf ? '[Điều hành thay Trưởng phòng] ' : ''}Nhập tự động từ eOffice (${code}${
               item.docInNo ? ` – VB ${item.docInNo}` : ''
             }).`,
-          },
-        });
+          });
 
-        await tx.notification.create({
-          data: {
+          notifPayloads.push({
             userId: item.ownerId,
             title: `Nhiệm vụ mới từ eOffice: ${code}`,
             body: item.title,
-            link: `/tasks`,
-          },
-        });
+            link: '/tasks',
+          });
 
-        results.push(task);
-      }
-      return results;
-    });
+          summaryResults.push({
+            id: taskId,
+            code,
+            title: item.title,
+            docInNo: item.docInNo ?? null,
+            dueDate,
+            ownerId: item.ownerId,
+            source: 'EOFFICE',
+          });
+        }
+
+        await tx.task.createMany({ data: taskPayloads });
+        await tx.taskLog.createMany({ data: logPayloads });
+        await tx.notification.createMany({ data: notifPayloads });
+
+        return summaryResults;
+      },
+      { timeout: 20_000 },
+    );
+
+    const allCodes = createdTasks.map((t) => t.code);
+    const compactResourceId =
+      allCodes.length === 1
+        ? allCodes[0]
+        : `${allCodes[0]}..${allCodes[allCodes.length - 1]} (${allCodes.length})`.slice(0, 100);
 
     await this.auditService.log({
       actorId: actor.id,
@@ -550,9 +622,10 @@ export class EofficeService {
       onBehalfOfTp: onBehalf,
       action: 'import_eoffice',
       resourceType: 'task_batch',
-      resourceId: createdTasks.map((t) => t.code).join(','),
+      resourceId: compactResourceId,
       outcome: 'ALLOWED',
       reason: `Nhập hàng loạt ${createdTasks.length} nhiệm vụ từ eOffice`,
+      metadata: { count: createdTasks.length, codes: allCodes },
       ipAddress,
     });
 

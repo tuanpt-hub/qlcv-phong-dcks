@@ -1,7 +1,12 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { apiFetch, ApiUser } from '@/lib/api';
+import {
+  apiFetch,
+  ApiUser,
+  resolveAvatarUrl,
+  setStoredToken,
+} from '@/lib/api';
 import { IconCheck, IconLock, IconTrash, IconUpload, IconX } from './Icons';
 
 interface AccountProfileModalProps {
@@ -32,10 +37,11 @@ export function UserAvatar({
         ? 'w-8 h-8 text-xs'
         : 'w-9 h-9 text-xs';
 
-  if (user.avatarUrl) {
+  const resolvedSrc = resolveAvatarUrl(user.avatarUrl);
+  if (resolvedSrc) {
     return (
       <img
-        src={user.avatarUrl}
+        src={resolvedSrc}
         alt={user.fullName}
         className={`${dim} rounded-full object-cover shrink-0 border`}
         style={{ borderColor: 'var(--border-subtle)' }}
@@ -58,7 +64,7 @@ export function UserAvatar({
 }
 
 /**
- * Resizes and center-crops an image File into a crisp 256x256 JPEG/WebP data URI (~15-35KB)
+ * Resizes and center-crops an image File into a crisp 160x160 JPEG data URI (~8-15KB)
  * so uploads work instantaneously on Vercel Serverless without external blob storage.
  */
 async function compressAvatarFile(file: File): Promise<string> {
@@ -69,7 +75,7 @@ async function compressAvatarFile(file: File): Promise<string> {
       const img = new Image();
       img.onerror = () => reject(new Error('Tệp không phải hình ảnh hợp lệ.'));
       img.onload = () => {
-        const size = 256;
+        const size = 160;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
@@ -82,7 +88,7 @@ async function compressAvatarFile(file: File): Promise<string> {
         const sx = (img.width - minSide) / 2;
         const sy = (img.height - minSide) / 2;
         ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
         resolve(dataUrl);
       };
       img.src = String(reader.result);
@@ -163,10 +169,16 @@ export function AccountProfileModal({
     }
     setBusy(true);
     try {
-      const res = await apiFetch<{ message: string }>('/auth/change-password', {
-        method: 'POST',
-        body: JSON.stringify({ currentPassword, newPassword }),
-      });
+      const res = await apiFetch<{ message: string; accessToken?: string }>(
+        '/auth/change-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({ currentPassword, newPassword }),
+        },
+      );
+      if (res.accessToken) {
+        setStoredToken(res.accessToken);
+      }
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

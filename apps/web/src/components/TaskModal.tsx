@@ -47,9 +47,16 @@ export function TaskModal({
   const selectedTeam = teams.find((t) => t.id === teamId);
   const allowedAssignees = useMemo(() => {
     if (!user) return [];
-    if (canAssignRoom) return staff.filter((s) => s.systemRole !== 'LDS');
+    if (canAssignRoom) {
+      return staff.filter((s) => s.systemRole !== 'LDS' && s.systemRole !== 'ADMIN');
+    }
     if (isTeamLeaderOnly && selectedTeam) {
-      return staff.filter((s) => selectedTeam.memberIds.includes(s.id));
+      return staff.filter(
+        (s) =>
+          selectedTeam.memberIds.includes(s.id) &&
+          s.systemRole !== 'LDS' &&
+          s.systemRole !== 'ADMIN',
+      );
     }
     return staff.filter((s) => s.id === user.id);
   }, [user, canAssignRoom, isTeamLeaderOnly, selectedTeam, staff]);
@@ -63,7 +70,10 @@ export function TaskModal({
 
   const coOwnerCandidates = useMemo(() => {
     const base = staff.filter(
-      (s) => s.systemRole !== 'LDS' && s.id !== effectiveOwnerId,
+      (s) =>
+        s.systemRole !== 'LDS' &&
+        s.systemRole !== 'ADMIN' &&
+        s.id !== effectiveOwnerId,
     );
     // Show members of the selected team first for quick picking
     if (selectedTeam) {

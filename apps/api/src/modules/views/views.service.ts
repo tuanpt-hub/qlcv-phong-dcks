@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import * as ExcelJS from 'exceljs';
 import {
   calendarDaysDiff,
@@ -16,6 +17,8 @@ import {
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { assertActionAllowed } from '../../common/guards/rbac.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { toAvatarReferenceUrl } from '../../common/utils/avatar.util';
+import { sanitizeExcelCell } from '../../common/utils/excel.util';
 import { AuditService } from '../audit/audit.service';
 import { TASK_INCLUDE, TASK_LIST_INCLUDE } from '../tasks/tasks.service';
 
@@ -34,9 +37,36 @@ export class ViewsService {
     private readonly auditService: AuditService,
   ) {}
 
-  private async getScopedTasks(actor: AuthenticatedUser) {
+  private buildRoleScopeWhere(actor: AuthenticatedUser): Prisma.TaskWhereInput {
+    const canSeeFullDept =
+      actor.systemRole === 'TP' ||
+      actor.systemRole === 'PP' ||
+      actor.systemRole === 'LDS' ||
+      actor.systemRole === 'ADMIN';
+    if (canSeeFullDept) return {};
+
+    const orClauses: Prisma.TaskWhereInput[] = [
+      { ownerId: actor.id },
+      { coOwnerIds: { has: actor.id } },
+    ];
+    if (actor.ledTeamIds.length > 0) {
+      orClauses.push({ teamId: { in: actor.ledTeamIds } });
+      orClauses.push({ watcherIds: { has: actor.id } });
+    }
+    return { OR: orClauses };
+  }
+
+  private async getScopedTasks(
+    actor: AuthenticatedUser,
+    extraWhere?: Prisma.TaskWhereInput,
+  ) {
+    const scopeWhere = this.buildRoleScopeWhere(actor);
     const tasks = await this.prisma.task.findMany({
-      where: { status: { not: 'CANCELED' } },
+      where: {
+        status: { not: 'CANCELED' },
+        ...scopeWhere,
+        ...(extraWhere ?? {}),
+      },
       orderBy: [{ dueDate: 'asc' }, { seqNo: 'desc' }],
       include: TASK_LIST_INCLUDE,
     });
@@ -74,7 +104,103 @@ export class ViewsService {
 
   async getDashboard(actor: AuthenticatedUser) {
     const now = new Date();
-    const scoped = await this.getScopedTasks(actor);
+
+    // Compute current week Monday in VN timezone (UTC+7)
+    const todayKey = toVietnamDateKey(now);
+    const [y, m, d] = todayKey.split('-').map(Number);
+    const vnTodayUtc = new Date(Date.UTC(y, m - 1, d));
+    const jsDow = vnTodayUtc.getUTCDay(); // 0=Sun..6=Sat
+    const mondayOffset = jsDow === 0 ? -6 : 1 - jsDow;
+    const mondayUtc = new Date(vnTodayUtc.getTime() + mondayOffset * 86_400_000);
+    const weekStartDate = mondayUtc.toISOString().slice(0, 10);
+    const mondayVnStart = new Date(`${weekStartDate}T00:00:00+07:00`);
+    const in180Days = new Date(now.getTime() + 180 * 86_400_000);
+
+    const canSeeFullDept =
+      actor.systemRole === 'TP' ||
+      actor.systemRole === 'PP' ||
+      actor.systemRole === 'LDS' ||
+      actor.systemRole === 'ADMIN';
+
+    const allowedTeamIds = [...new Set([...actor.ledTeamIds, ...actor.memberTeamIds])];
+
+    // Run primary data queries in parallel instead of sequentially after getScopedTasks
+    const [
+      scoped,
+      expiringMines,
+      teams,
+      weekSchedules,
+      deptStaff,
+      avatarUsers,
+    ] = await Promise.all([
+      this.getScopedTasks(actor),
+      this.prisma.mine.findMany({
+        where: {
+          isDeleted: false,
+          expiryDate: { lte: in180Days },
+        },
+        orderBy: { expiryDate: 'asc' },
+        select: { id: true, name: true, companyName: true, expiryDate: true },
+        take: 100,
+      }),
+      this.prisma.team.findMany({
+        where: {
+          isArchived: false,
+          ...(canSeeFullDept ? {} : { id: { in: allowedTeamIds } }),
+        },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          progressPct: true,
+        },
+      }),
+      this.prisma.schedule.findMany({
+        where: { weekStartDate: mondayUtc },
+        orderBy: [{ dayOfWeek: 'asc' }, { slot: 'asc' }],
+        include: {
+          user: { select: { id: true, fullName: true } },
+        },
+      }),
+      this.prisma.user.findMany({
+        where: {
+          isActive: true,
+          systemRole: { in: ['TP', 'PP', 'CV'] },
+        },
+        orderBy: [{ systemRole: 'asc' }, { fullName: 'asc' }],
+        select: {
+          id: true,
+          fullName: true,
+          officialTitle: true,
+          systemRole: true,
+          updatedAt: true,
+          teamMemberships: { select: { teamId: true } },
+          ledTeams: { where: { isArchived: false }, select: { id: true } },
+        },
+      }),
+      this.prisma.user.findMany({
+        where: {
+          isActive: true,
+          systemRole: { in: ['TP', 'PP', 'CV'] },
+          avatarUrl: { not: null },
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    const scopedIds = scoped.map((t) => t.id);
+    const recentLogs =
+      scopedIds.length > 0
+        ? await this.prisma.taskLog.findMany({
+            where: {
+              createdAt: { gte: mondayVnStart },
+              taskId: { in: scopedIds },
+            },
+            select: { logType: true, createdAt: true },
+          })
+        : [];
+
     const active = scoped.filter((t) => t.status !== 'COMPLETED');
     const completed = scoped.filter((t) => t.status === 'COMPLETED');
 
@@ -100,17 +226,22 @@ export class ViewsService {
       }
     }
 
-    const onTimeCompleted = completed.filter(
-      (t) => !t.completedAt || t.completedAt.getTime() <= t.dueDate.getTime(),
-    ).length;
+    // PRD Section 4.1: On-time is evaluated at reportSubmittedAt <= dueDate in Vietnam date
+    // (consistent with ReportsService — never penalizing TT/TP approval wait time)
+    const onTimeCompleted = completed.filter((t) => {
+      const refDate = t.reportSubmittedAt ?? t.completedAt;
+      if (!refDate) return true;
+      return calendarDaysDiff(t.dueDate, refDate) >= 0;
+    }).length;
     const onTimeRatePct =
-      completed.length > 0 ? Math.round((onTimeCompleted / completed.length) * 100) : 100;
+      completed.length > 0
+        ? Math.round((onTimeCompleted / completed.length) * 100)
+        : 100;
 
     const pendingMyApproval = scoped.filter((t) => {
       if (t.status === 'WAIT_TP') {
         return (
           actor.systemRole === 'TP' ||
-          actor.systemRole === 'ADMIN' ||
           (actor.systemRole === 'PP' &&
             Boolean(actor.activeDelegation?.permissions.approve))
         );
@@ -133,98 +264,12 @@ export class ViewsService {
           t.visualState === 'OVERDUE' ||
           t.visualState === 'DUE_SOON',
       )
-      .sort((a, b) => Number(b.hasBlocker) - Number(a.hasBlocker) || a.daysRemaining - b.daysRemaining)
+      .sort(
+        (a, b) =>
+          Number(b.hasBlocker) - Number(a.hasBlocker) ||
+          a.daysRemaining - b.daysRemaining,
+      )
       .slice(0, 8);
-
-    // Compute current week Monday in VN timezone
-    const todayKey = toVietnamDateKey(now);
-    const [y, m, d] = todayKey.split('-').map(Number);
-    const vnTodayUtc = new Date(Date.UTC(y, m - 1, d));
-    const jsDow = vnTodayUtc.getUTCDay(); // 0=Sun..6=Sat
-    const mondayOffset = jsDow === 0 ? -6 : 1 - jsDow;
-    const mondayUtc = new Date(vnTodayUtc.getTime() + mondayOffset * 86_400_000);
-    const weekStartDate = mondayUtc.toISOString().slice(0, 10);
-
-    const sevenDaysAgo = new Date(vnTodayUtc.getTime() - 6 * 86_400_000);
-    const in180Days = new Date(now.getTime() + 180 * 86_400_000);
-
-    const canSeeFullDept =
-      actor.systemRole === 'TP' ||
-      actor.systemRole === 'PP' ||
-      actor.systemRole === 'LDS' ||
-      actor.systemRole === 'ADMIN';
-
-    const allowedTeamIds = [...new Set([...actor.ledTeamIds, ...actor.memberTeamIds])];
-
-    const [
-      expiringMines,
-      teams,
-      weekSchedules,
-      deptStaff,
-      recentLogs,
-      recentCreatedTasks,
-    ] = await Promise.all([
-      this.prisma.mine.findMany({
-        where: {
-          isDeleted: false,
-          expiryDate: { lte: in180Days },
-        },
-        orderBy: { expiryDate: 'asc' },
-        select: { id: true, name: true, companyName: true, expiryDate: true },
-        take: 100,
-      }),
-      this.prisma.team.findMany({
-        where: {
-          isArchived: false,
-          ...(canSeeFullDept ? {} : { id: { in: allowedTeamIds } }),
-        },
-        orderBy: { name: 'asc' },
-        select: {
-          id: true,
-          name: true,
-          type: true,
-          progressPct: true,
-          _count: { select: { tasks: true } },
-        },
-      }),
-      this.prisma.schedule.findMany({
-        where: { weekStartDate: mondayUtc },
-        orderBy: [{ dayOfWeek: 'asc' }, { slot: 'asc' }],
-        include: {
-          user: { select: { id: true, fullName: true } },
-        },
-      }),
-      this.prisma.user.findMany({
-        where: {
-          isActive: true,
-          systemRole: { notIn: ['LDS'] },
-        },
-        orderBy: [{ systemRole: 'asc' }, { fullName: 'asc' }],
-        select: {
-          id: true,
-          fullName: true,
-          officialTitle: true,
-          avatarUrl: true,
-          systemRole: true,
-          teamMemberships: { select: { teamId: true } },
-          ledTeams: { where: { isArchived: false }, select: { id: true } },
-        },
-      }),
-      this.prisma.taskLog.findMany({
-        where: {
-          createdAt: { gte: sevenDaysAgo },
-          taskId: { in: scoped.map((t) => t.id) },
-        },
-        select: { logType: true, createdAt: true },
-      }),
-      this.prisma.task.findMany({
-        where: {
-          id: { in: scoped.map((t) => t.id) },
-          createdAt: { gte: sevenDaysAgo },
-        },
-        select: { createdAt: true, completedAt: true },
-      }),
-    ]);
 
     // Expiring mines summary
     const expiredMinesCount = expiringMines.filter(
@@ -238,17 +283,27 @@ export class ViewsService {
         const diff = mn.expiryDate ? calendarDaysDiff(mn.expiryDate, now) : null;
         const label = mn.name || mn.companyName || 'Hồ sơ mỏ';
         if (diff !== null && diff < 0) return `${label} (hết hạn)`;
-        if (diff !== null) return `${label} (còn ${Math.max(1, Math.round(diff / 30))} tháng)`;
+        if (diff !== null) {
+          return `${label} (còn ${Math.max(1, Math.round(diff / 30))} tháng)`;
+        }
         return label;
       }),
     };
 
     // Weekly schedule preview grouped by dayOfWeek 0..6, ordered by startTime ascending
-    const registeredUserIds = new Set(weekSchedules.map((s) => s.userId));
-    const toStartMinutes = (startTime: string | null | undefined, slot: 'AM' | 'PM') => {
+    const deptStaffIdSet = new Set(deptStaff.map((u) => u.id));
+    const registeredUserIds = new Set(
+      weekSchedules
+        .filter((s) => deptStaffIdSet.has(s.userId))
+        .map((s) => s.userId),
+    );
+    const toStartMinutes = (
+      startTime: string | null | undefined,
+      slot: 'AM' | 'PM',
+    ) => {
       if (startTime && /^\d{2}:\d{2}$/.test(startTime)) {
-        const [h, m] = startTime.split(':').map(Number);
-        return h * 60 + m;
+        const [h, min] = startTime.split(':').map(Number);
+        return h * 60 + min;
       }
       return slot === 'AM' ? 8 * 60 : 14 * 60;
     };
@@ -256,7 +311,11 @@ export class ViewsService {
       const dt = new Date(mondayUtc.getTime() + idx * 86_400_000);
       const dayItems = weekSchedules
         .filter((s) => s.dayOfWeek === idx && s.type !== 'KHONG_CO_LICH')
-        .sort((a, b) => toStartMinutes(a.startTime, a.slot) - toStartMinutes(b.startTime, b.slot))
+        .sort(
+          (a, b) =>
+            toStartMinutes(a.startTime, a.slot) -
+            toStartMinutes(b.startTime, b.slot),
+        )
         .slice(0, 4)
         .map((s) => ({
           id: s.id,
@@ -275,7 +334,8 @@ export class ViewsService {
       };
     });
 
-    // Scoped staff workload (respects PRD visibility)
+    // Scoped staff workload (respects PRD visibility, excludes ADMIN, uses lightweight avatar URL)
+    const avatarUserSet = new Set(avatarUsers.map((u) => u.id));
     const visibleStaff = canSeeFullDept
       ? deptStaff
       : actor.ledTeamIds.length > 0
@@ -293,7 +353,11 @@ export class ViewsService {
         id: u.id,
         fullName: u.fullName,
         officialTitle: u.officialTitle,
-        avatarUrl: u.avatarUrl,
+        avatarUrl: toAvatarReferenceUrl(
+          u.id,
+          avatarUserSet.has(u.id),
+          u.updatedAt,
+        ),
         activeCount: mine.length,
         overdueCount: mine.filter((t) => t.visualState === 'OVERDUE').length,
         dueSoonCount: mine.filter((t) => t.visualState === 'DUE_SOON').length,
@@ -303,7 +367,7 @@ export class ViewsService {
       };
     });
 
-    // 7-day stacked activity chart (T2..CN of current week)
+    // 7-day stacked activity chart (T2..CN of current week in VN timezone)
     const dayLabels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
     const activity7Days = Array.from({ length: 7 }, (_, idx) => {
       const dt = new Date(mondayUtc.getTime() + idx * 86_400_000);
@@ -311,9 +375,11 @@ export class ViewsService {
       const updated = recentLogs.filter(
         (l) =>
           toVietnamDateKey(l.createdAt) === dk &&
-          (l.logType === 'PROGRESS' || l.logType === 'COMMENT' || l.logType === 'STATUS'),
+          (l.logType === 'PROGRESS' ||
+            l.logType === 'COMMENT' ||
+            l.logType === 'STATUS'),
       ).length;
-      const assigned = recentCreatedTasks.filter(
+      const assigned = scoped.filter(
         (t) => toVietnamDateKey(t.createdAt) === dk,
       ).length;
       const completedOnDay = completed.filter(
@@ -327,6 +393,17 @@ export class ViewsService {
         assigned,
       };
     });
+
+    // Accurate visible non-canceled task counts per team
+    const visibleCountByTeam = new Map<string, number>();
+    for (const t of scoped) {
+      if (t.teamId) {
+        visibleCountByTeam.set(
+          t.teamId,
+          (visibleCountByTeam.get(t.teamId) ?? 0) + 1,
+        );
+      }
+    }
 
     // Quick Kanban buckets (exact 4 lanes matching prototype)
     const kanban = {
@@ -356,7 +433,7 @@ export class ViewsService {
         name: t.name,
         type: t.type,
         progressPct: t.progressPct,
-        taskCount: t._count.tasks,
+        taskCount: visibleCountByTeam.get(t.id) ?? 0,
       })),
       weeklySchedule: {
         weekStartDate,
@@ -372,15 +449,11 @@ export class ViewsService {
   }
 
   async getTaskList(actor: AuthenticatedUser, query: TaskFilterQuery) {
-    let scoped = await this.getScopedTasks(actor);
+    let scoped = await this.getScopedTasks(actor, {
+      ...(query.teamId ? { teamId: query.teamId } : {}),
+      ...(query.type ? { type: query.type as any } : {}),
+    });
 
-    // Search, team, type filters apply before state & member counts so badges stay truthful
-    if (query.teamId) {
-      scoped = scoped.filter((t) => t.teamId === query.teamId);
-    }
-    if (query.type) {
-      scoped = scoped.filter((t) => t.type === query.type);
-    }
     if (query.search?.trim()) {
       const q = query.search.trim().toLowerCase();
       scoped = scoped.filter(
@@ -394,30 +467,42 @@ export class ViewsService {
       );
     }
 
-    // Per-member counts & 3-color breakdown (overdue / dueSoon / other) for Member Panel
+    // Per-member counts & 3-color breakdown (counts both owner & co-owner to match clicking a member!)
     const memberCounts: Record<string, number> = {};
     const memberBreakdown: Record<
       string,
       { overdue: number; dueSoon: number; other: number; total: number }
     > = {};
-    for (const t of scoped) {
-      memberCounts[t.ownerId] = (memberCounts[t.ownerId] ?? 0) + 1;
-      if (!memberBreakdown[t.ownerId]) {
-        memberBreakdown[t.ownerId] = { overdue: 0, dueSoon: 0, other: 0, total: 0 };
+    const addMemberStat = (
+      uid: string,
+      visualState: TaskVisualState,
+      status: string,
+    ) => {
+      memberCounts[uid] = (memberCounts[uid] ?? 0) + 1;
+      if (!memberBreakdown[uid]) {
+        memberBreakdown[uid] = { overdue: 0, dueSoon: 0, other: 0, total: 0 };
       }
-      memberBreakdown[t.ownerId].total++;
-      if (t.visualState === 'OVERDUE') {
-        memberBreakdown[t.ownerId].overdue++;
-      } else if (t.visualState === 'DUE_SOON') {
-        memberBreakdown[t.ownerId].dueSoon++;
-      } else if (t.status !== 'COMPLETED') {
-        memberBreakdown[t.ownerId].other++;
+      memberBreakdown[uid].total++;
+      if (visualState === 'OVERDUE') {
+        memberBreakdown[uid].overdue++;
+      } else if (visualState === 'DUE_SOON') {
+        memberBreakdown[uid].dueSoon++;
+      } else if (status !== 'COMPLETED') {
+        memberBreakdown[uid].other++;
+      }
+    };
+
+    for (const t of scoped) {
+      const participants = new Set<string>([t.ownerId, ...(t.coOwnerIds ?? [])]);
+      for (const uid of participants) {
+        addMemberStat(uid, t.visualState, t.status);
       }
     }
 
     const memberFiltered = query.ownerId
       ? scoped.filter(
-          (t) => t.ownerId === query.ownerId || t.coOwnerIds.includes(query.ownerId!),
+          (t) =>
+            t.ownerId === query.ownerId || t.coOwnerIds.includes(query.ownerId!),
         )
       : scoped;
 
@@ -451,12 +536,12 @@ export class ViewsService {
 
   /**
    * My Tasks view (PRD Section 3.1 & M03):
-   * - ownedActive: active tasks owned by current user
-   * - coOwnedActive: active tasks where current user is co-owner (completed co-owned tasks are excluded!)
-   * - completed: completed tasks owned or co-owned by current user
+   * Filters directly in PostgreSQL for actor's owned or co-owned tasks.
    */
   async getMyTasks(actor: AuthenticatedUser) {
-    const scoped = await this.getScopedTasks(actor);
+    const scoped = await this.getScopedTasks(actor, {
+      OR: [{ ownerId: actor.id }, { coOwnerIds: { has: actor.id } }],
+    });
     const ownedActive = scoped.filter(
       (t) => t.ownerId === actor.id && t.status !== 'COMPLETED',
     );
@@ -486,15 +571,13 @@ export class ViewsService {
 
   /**
    * Daily Quick Update before 16:30 (Điều 12.1 & PRD Section 4.3.B).
-   * Returns active tasks owned by the current user sorted by urgency (RED -> YELLOW -> GREEN).
+   * Queries only active owned tasks directly from PostgreSQL.
    */
   async getQuickUpdateList(actor: AuthenticatedUser) {
-    const scoped = await this.getScopedTasks(actor);
-    const mine = scoped.filter(
-      (t) =>
-        t.ownerId === actor.id &&
-        (t.status === 'NOT_STARTED' || t.status === 'IN_PROGRESS'),
-    );
+    const mine = await this.getScopedTasks(actor, {
+      ownerId: actor.id,
+      status: { in: ['NOT_STARTED', 'IN_PROGRESS'] },
+    });
 
     const priorityOrder: Record<QuickUpdateColor, number> = {
       RED: 0,
@@ -503,7 +586,8 @@ export class ViewsService {
     };
 
     mine.sort((a, b) => {
-      const diff = priorityOrder[a.quickUpdateColor] - priorityOrder[b.quickUpdateColor];
+      const diff =
+        priorityOrder[a.quickUpdateColor] - priorityOrder[b.quickUpdateColor];
       if (diff !== 0) return diff;
       return a.daysRemaining - b.daysRemaining;
     });
@@ -554,8 +638,10 @@ export class ViewsService {
       ipAddress,
     });
 
-    if (task.status === 'COMPLETED' || task.status === 'CANCELED') {
-      throw new BadRequestException('Nhiệm vụ đã đóng, không thể cập nhật tiến độ.');
+    if (task.status !== 'NOT_STARTED' && task.status !== 'IN_PROGRESS') {
+      throw new BadRequestException(
+        'Chỉ có thể cập nhật nhanh tiến độ cho nhiệm vụ đang xử lý hoặc chưa bắt đầu (không áp dụng khi tạm dừng, chờ duyệt hoặc đã đóng).',
+      );
     }
 
     const now = new Date();
@@ -577,7 +663,9 @@ export class ViewsService {
         actorId: actor.id,
         logType: 'PROGRESS',
         content: `Cập nhật nhanh tiến độ 16h30: ${input.progressPct}%${
-          input.hasBlocker ? ` [CÓ VƯỚNG MẮC: ${input.blockerNote ?? 'Chưa nêu chi tiết'}]` : ''
+          input.hasBlocker
+            ? ` [CÓ VƯỚNG MẮC: ${input.blockerNote ?? 'Chưa nêu chi tiết'}]`
+            : ''
         }${input.note ? ` — ${input.note}` : ''}`,
       },
     });
@@ -588,12 +676,16 @@ export class ViewsService {
         { status: updated.status as SharedTaskStatus, dueDate: updated.dueDate },
         now,
       ),
-      quickUpdateColor: computeQuickUpdateColor(updated.lastProgressUpdatedAt, now),
+      quickUpdateColor: computeQuickUpdateColor(
+        updated.lastProgressUpdatedAt,
+        now,
+      ),
     };
   }
 
   /**
-   * ExcelJS export preserving exact 7 status colors + AutoFilter + Summary sheet (PRD M03).
+   * ExcelJS export preserving exact 7 status colors + AutoFilter + Summary sheet (PRD M03),
+   * with spreadsheet formula injection sanitization on all text cells.
    */
   async exportTasksExcel(
     actor: AuthenticatedUser,
@@ -612,7 +704,12 @@ export class ViewsService {
     ws.mergeCells('A1:J1');
     const titleCell = ws.getCell('A1');
     titleCell.value = `DANH SÁCH NHIỆM VỤ PHÒNG ĐỊA CHẤT VÀ KHOÁNG SẢN (Xuất ngày ${toVietnamDateKey(new Date())})`;
-    titleCell.font = { name: 'Be Vietnam Pro', size: 13, bold: true, color: { argb: 'FF1E3A8A' } };
+    titleCell.font = {
+      name: 'Be Vietnam Pro',
+      size: 13,
+      bold: true,
+      color: { argb: 'FF1E3A8A' },
+    };
     titleCell.alignment = { vertical: 'middle', horizontal: 'left' };
     ws.getRow(1).height = 28;
 
@@ -629,9 +726,22 @@ export class ViewsService {
       'Vướng mắc / Ghi chú',
     ];
     const headerRow = ws.addRow(headers);
-    headerRow.font = { name: 'Be Vietnam Pro', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
-    headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E40AF' } };
-    headerRow.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    headerRow.font = {
+      name: 'Be Vietnam Pro',
+      size: 10,
+      bold: true,
+      color: { argb: 'FFFFFFFF' },
+    };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF1E40AF' },
+    };
+    headerRow.alignment = {
+      vertical: 'middle',
+      horizontal: 'center',
+      wrapText: true,
+    };
     headerRow.height = 24;
 
     ws.columns = [
@@ -650,16 +760,20 @@ export class ViewsService {
     for (const t of items) {
       const meta = VISUAL_STATE_META[t.visualState];
       const row = ws.addRow([
-        t.code,
-        t.title,
-        t.type,
-        t.team?.name ?? 'Nhiệm vụ trực tiếp',
-        t.owner.fullName,
-        t.docInNo ?? t.oneStopCode ?? '',
+        sanitizeExcelCell(t.code),
+        sanitizeExcelCell(t.title),
+        sanitizeExcelCell(t.type),
+        sanitizeExcelCell(t.team?.name ?? 'Nhiệm vụ trực tiếp'),
+        sanitizeExcelCell(t.owner.fullName),
+        sanitizeExcelCell(t.docInNo ?? t.oneStopCode ?? ''),
         toVietnamDateKey(t.dueDate),
         t.progressPct,
         meta.label,
-        t.hasBlocker ? `[Vướng mắc] ${t.blockerNote ?? ''}` : (t.tpNote ?? t.ttNote ?? ''),
+        sanitizeExcelCell(
+          t.hasBlocker
+            ? `[Vướng mắc] ${t.blockerNote ?? ''}`
+            : (t.tpNote ?? t.ttNote ?? ''),
+        ),
       ]);
 
       row.eachCell((cell) => {

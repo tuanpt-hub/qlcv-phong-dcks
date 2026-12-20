@@ -25,7 +25,7 @@ import { AuthenticatedUser } from '../../common/decorators/current-user.decorato
 import { assertActionAllowed } from '../../common/guards/rbac.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
-import { TASK_INCLUDE } from '../tasks/tasks.service';
+import { TASK_INCLUDE, TASK_LIST_INCLUDE } from '../tasks/tasks.service';
 
 @Injectable()
 export class TthcService {
@@ -173,8 +173,20 @@ export class TthcService {
       ipAddress,
     });
 
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      throw new BadRequestException('Định dạng ngày lễ phải là YYYY-MM-DD.');
+    }
+
+    const target = new Date(`${dateKey}T00:00:00.000Z`);
+    const existing = await this.prisma.holiday.findUnique({
+      where: { holidayDate: target },
+    });
+    if (!existing) {
+      throw new NotFoundException('Không tìm thấy ngày nghỉ lễ cần xóa.');
+    }
+
     await this.prisma.holiday.delete({
-      where: { holidayDate: new Date(`${dateKey}T00:00:00.000Z`) },
+      where: { holidayDate: target },
     });
     return { deleted: true };
   }
@@ -195,7 +207,10 @@ export class TthcService {
         },
         orderBy: [{ dueDate: 'asc' }, { seqNo: 'desc' }],
         include: {
-          ...TASK_INCLUDE,
+          ...TASK_LIST_INCLUDE,
+          procedure: {
+            select: { id: true, name: true, totalWorkingDays: true, steps: true },
+          },
           pauses: { orderBy: { startedAt: 'desc' } },
         },
       }),
@@ -279,6 +294,10 @@ export class TthcService {
     });
     if (!task) throw new NotFoundException('Không tìm thấy hồ sơ TTHC.');
 
+    if (task.type !== 'TTHC') {
+      throw new BadRequestException('Chỉ hồ sơ thuộc loại TTHC mới được chuyển bước quy trình.');
+    }
+
     await assertActionAllowed({
       actor,
       action: 'edit_task_execution',
@@ -294,9 +313,9 @@ export class TthcService {
       ipAddress,
     });
 
-    if (task.status === 'PAUSED' || task.status === 'COMPLETED' || task.status === 'CANCELED') {
+    if (task.status !== 'NOT_STARTED' && task.status !== 'IN_PROGRESS') {
       throw new BadRequestException(
-        'Không thể chuyển bước khi hồ sơ đang tạm dừng, đã hoàn thành hoặc đã hủy.',
+        'Chỉ có thể chuyển bước khi hồ sơ TTHC đang xử lý hoặc chưa bắt đầu.',
       );
     }
 
@@ -386,11 +405,35 @@ export class TthcService {
       );
     }
 
+    const now = new Date();
     const startedAt = parsed.data.startedAt
       ? new Date(parsed.data.startedAt)
-      : new Date();
+      : now;
+    if (Number.isNaN(startedAt.getTime())) {
+      throw new BadRequestException('Thời điểm bắt đầu tạm dừng không hợp lệ.');
+    }
+    if (calendarDaysDiff(startedAt, task.startDate) < 0) {
+      throw new BadRequestException(
+        'Thời điểm tạm dừng không được trước ngày bắt đầu nhiệm vụ.',
+      );
+    }
+    if (actor.systemRole !== 'TP' && calendarDaysDiff(startedAt, now) < 0) {
+      throw new BadRequestException(
+        'Không được tự ghi lùi ngày tạm dừng về trước ngày hiện tại.',
+      );
+    }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      const transitioned = await tx.task.updateMany({
+        where: { id: task.id, status: { in: ['NOT_STARTED', 'IN_PROGRESS'] } },
+        data: { status: 'PAUSED' },
+      });
+      if (transitioned.count === 0) {
+        throw new BadRequestException(
+          'Nhiệm vụ đã được tạm dừng hoặc thay đổi trạng thái trước đó.',
+        );
+      }
+
       await tx.taskPause.create({
         data: {
           taskId: task.id,
@@ -398,15 +441,6 @@ export class TthcService {
           docNo: parsed.data.docNo,
           reason: parsed.data.reason,
           createdById: actor.id,
-        },
-      });
-
-      const saved = await tx.task.update({
-        where: { id: task.id },
-        data: { status: 'PAUSED' },
-        include: {
-          ...TASK_INCLUDE,
-          pauses: { orderBy: { startedAt: 'desc' } },
         },
       });
 
@@ -419,7 +453,13 @@ export class TthcService {
         },
       });
 
-      return saved;
+      return tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        include: {
+          ...TASK_INCLUDE,
+          pauses: { orderBy: { startedAt: 'desc' } },
+        },
+      });
     });
 
     await this.auditService.log({
@@ -484,6 +524,22 @@ export class TthcService {
     const resumedAt = parsed.data.resumedAt
       ? new Date(parsed.data.resumedAt)
       : new Date();
+    if (Number.isNaN(resumedAt.getTime())) {
+      throw new BadRequestException('Thời điểm tiếp tục xử lý không hợp lệ.');
+    }
+    if (openPause) {
+      if (resumedAt.getTime() < openPause.startedAt.getTime()) {
+        throw new BadRequestException(
+          'Thời điểm tiếp tục không được trước thời điểm bắt đầu tạm dừng.',
+        );
+      }
+      if (calendarDaysDiff(resumedAt, openPause.startedAt) > 365) {
+        throw new BadRequestException(
+          'Khoảng thời gian tạm dừng không hợp lệ (vượt quá 365 ngày).',
+        );
+      }
+    }
+
     const holidayKeys = await this.getHolidayKeySet();
 
     let pausedDaysApplied = 0;
@@ -514,6 +570,18 @@ export class TthcService {
     const newDueKey = toVietnamDateKey(nextDueDate);
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      const transitioned = await tx.task.updateMany({
+        where: { id: task.id, status: 'PAUSED' },
+        data: {
+          status: 'IN_PROGRESS',
+          dueDate: nextDueDate,
+          lastProgressUpdatedAt: new Date(),
+        },
+      });
+      if (transitioned.count === 0) {
+        throw new BadRequestException('Nhiệm vụ đã được tiếp tục trước đó.');
+      }
+
       if (openPause) {
         await tx.taskPause.update({
           where: { id: openPause.id },
@@ -523,19 +591,6 @@ export class TthcService {
           },
         });
       }
-
-      const saved = await tx.task.update({
-        where: { id: task.id },
-        data: {
-          status: 'IN_PROGRESS',
-          dueDate: nextDueDate,
-          lastProgressUpdatedAt: new Date(),
-        },
-        include: {
-          ...TASK_INCLUDE,
-          pauses: { orderBy: { startedAt: 'desc' } },
-        },
-      });
 
       const unit = task.type === 'TTHC' ? 'ngày làm việc' : 'ngày lịch';
       await tx.taskLog.create({
@@ -549,7 +604,13 @@ export class TthcService {
         },
       });
 
-      return saved;
+      return tx.task.findUniqueOrThrow({
+        where: { id: task.id },
+        include: {
+          ...TASK_INCLUDE,
+          pauses: { orderBy: { startedAt: 'desc' } },
+        },
+      });
     });
 
     await this.auditService.log({

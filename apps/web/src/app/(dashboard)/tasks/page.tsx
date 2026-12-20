@@ -12,6 +12,7 @@ import {
 import {
   apiFetch,
   downloadExcelExport,
+  resolveAvatarUrl,
   StaffMember,
   TaskItem,
   TeamItem,
@@ -96,6 +97,7 @@ function TasksContent() {
   const [teamId, setTeamId] = useState<string>('');
   const [taskType, setTaskType] = useState<string>('');
   const [search, setSearch] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [memberRailCollapsed, setMemberRailCollapsed] = useState(false);
 
   const [data, setData] = useState<TaskListResponse | null>(null);
@@ -105,26 +107,42 @@ function TasksContent() {
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<TaskItem | null>(null);
 
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const buildQuery = useCallback(() => {
     const qs = new URLSearchParams();
     if (visualState !== 'ALL') qs.set('visualState', visualState);
     if (ownerId) qs.set('ownerId', ownerId);
     if (teamId) qs.set('teamId', teamId);
     if (taskType) qs.set('type', taskType);
-    if (search.trim()) qs.set('search', search.trim());
+    if (debouncedSearch.trim()) qs.set('search', debouncedSearch.trim());
     const str = qs.toString();
     return str ? `?${str}` : '';
-  }, [visualState, ownerId, teamId, taskType, search]);
+  }, [visualState, ownerId, teamId, taskType, debouncedSearch]);
 
-  const loadTasks = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await apiFetch<TaskListResponse>(`/views/tasks${buildQuery()}`);
-      setData(res);
-    } finally {
-      setLoading(false);
-    }
-  }, [buildQuery]);
+  const loadTasks = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true);
+      try {
+        const res = await apiFetch<TaskListResponse>(`/views/tasks${buildQuery()}`, {
+          signal,
+        });
+        if (!signal?.aborted) {
+          setData(res);
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [buildQuery],
+  );
 
   useEffect(() => {
     Promise.all([
@@ -139,7 +157,9 @@ function TasksContent() {
   }, []);
 
   useEffect(() => {
-    loadTasks().catch(() => {});
+    const controller = new AbortController();
+    loadTasks(controller.signal);
+    return () => controller.abort();
   }, [loadTasks]);
 
   if (!user) return null;
@@ -158,7 +178,7 @@ function TasksContent() {
   const showMemberRail = isFullDeptScope || user.ledTeamIds.length > 0;
 
   const visibleStaff = staff.filter((s) => {
-    if (s.systemRole === 'LDS') return false;
+    if (s.systemRole === 'LDS' || s.systemRole === 'ADMIN') return false;
     if (isFullDeptScope) return true;
     return (
       s.id === user.id ||
@@ -291,7 +311,7 @@ function TasksContent() {
                     <div className="flex items-center gap-2 min-w-0">
                       {m.avatarUrl ? (
                         <img
-                          src={m.avatarUrl}
+                          src={resolveAvatarUrl(m.avatarUrl) ?? undefined}
                           alt={m.fullName}
                           className="w-7 h-7 rounded-full object-cover shrink-0"
                         />

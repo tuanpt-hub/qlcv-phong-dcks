@@ -1,9 +1,12 @@
 import 'reflect-metadata';
 import express, { Express, Request, Response } from 'express';
+import helmet from 'helmet';
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { rateLimitMiddleware } from './common/middleware/rate-limit.middleware';
 
 let cachedExpressApp: Express | null = null;
 let bootstrapPromise: Promise<Express> | null = null;
@@ -23,7 +26,11 @@ function buildCorsOriginChecker() {
     if (configured.includes('*') || configured.includes(origin)) {
       return callback(null, true);
     }
-    if (allowVercelPreviews && /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) {
+    // Strictly allow only this project's own Vercel preview deployments
+    if (
+      allowVercelPreviews &&
+      /^https:\/\/qlcv-phong-dcks(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(origin)
+    ) {
       return callback(null, true);
     }
     return callback(new Error(`CORS blocked origin: ${origin}`), false);
@@ -36,13 +43,20 @@ async function bootstrapServerless(): Promise<Express> {
 
   bootstrapPromise = (async () => {
     const server = express();
+    server.set('trust proxy', 1);
+    server.use(
+      helmet({
+        crossOriginResourcePolicy: { policy: 'cross-origin' },
+      }),
+    );
     server.use(express.json({ limit: '2mb' }));
     server.use(express.urlencoded({ extended: true, limit: '2mb' }));
+    server.use(rateLimitMiddleware);
+
     server.get('/', (_req: Request, res: Response) => {
       res.json({
         service: 'qlcv-phong-dcks-api',
         status: 'ok',
-        docs: '/api/docs',
         health: '/api/health',
       });
     });
@@ -51,21 +65,25 @@ async function bootstrapServerless(): Promise<Express> {
       logger: ['error', 'warn'],
     });
 
+    app.useGlobalFilters(new PrismaExceptionFilter());
     app.setGlobalPrefix('api');
     app.enableCors({
       origin: buildCorsOriginChecker(),
       credentials: true,
     });
 
-    const swaggerConfig = new DocumentBuilder()
-      .setTitle('QLCV Phòng Địa chất và Khoáng sản – API')
-      .setDescription('Production Serverless API (NestJS + Prisma + Supabase PostgreSQL)')
-      .setVersion('2.0.0')
-      .addBearerAuth()
-      .build();
+    // Skip expensive Swagger scanning on production cold starts unless explicitly enabled
+    if (process.env.NODE_ENV !== 'production' || process.env.ENABLE_SWAGGER === 'true') {
+      const swaggerConfig = new DocumentBuilder()
+        .setTitle('QLCV Phòng Địa chất và Khoáng sản – API')
+        .setDescription('Production Serverless API (NestJS + Prisma + Supabase PostgreSQL)')
+        .setVersion('2.0.0')
+        .addBearerAuth()
+        .build();
 
-    const doc = SwaggerModule.createDocument(app, swaggerConfig);
-    SwaggerModule.setup('api/docs', app, doc);
+      const doc = SwaggerModule.createDocument(app, swaggerConfig);
+      SwaggerModule.setup('api/docs', app, doc);
+    }
 
     await app.init();
     cachedExpressApp = server;

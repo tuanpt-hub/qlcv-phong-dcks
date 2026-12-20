@@ -24,6 +24,34 @@ export function setStoredToken(token: string | null) {
   if (typeof window === 'undefined') return;
   if (token) window.localStorage.setItem(TOKEN_KEY, token);
   else window.localStorage.removeItem(TOKEN_KEY);
+  clearApiReadCache();
+}
+
+/**
+ * Resolves relative API avatar paths (`/users/:id/avatar?v=...`) against API_BASE,
+ * while passing through data URIs and external HTTPS URLs unchanged.
+ */
+export function resolveAvatarUrl(url?: string | null): string | null {
+  if (!url) return null;
+  if (url.startsWith('data:') || /^https?:\/\//i.test(url)) return url;
+  if (url.startsWith('/')) return `${API_BASE}${url}`;
+  return url;
+}
+
+const READ_CACHE_PATHS = new Set(['/users', '/teams']);
+const READ_CACHE_TTL_MS = 60_000;
+const readCache = new Map<string, { expiresAt: number; data: unknown }>();
+const inflightReads = new Map<string, Promise<unknown>>();
+
+export function clearApiReadCache(prefix?: string) {
+  if (!prefix) {
+    readCache.clear();
+    inflightReads.clear();
+    return;
+  }
+  for (const key of readCache.keys()) {
+    if (key.startsWith(prefix)) readCache.delete(key);
+  }
 }
 
 export interface ApiUser {
@@ -146,34 +174,83 @@ export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const token = getStoredToken();
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> | undefined),
-  };
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
+  const method = (options.method ?? 'GET').toUpperCase();
+  const isCacheableGet = method === 'GET' && READ_CACHE_PATHS.has(path) && !options.signal;
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
-
-  if (!res.ok) {
-    let payload: any = {};
-    try {
-      payload = await res.json();
-    } catch {
-      // ignore non-json
+  if (isCacheableGet) {
+    const cached = readCache.get(path);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data as T;
     }
-    const msg =
-      (Array.isArray(payload?.message) ? payload.message[0] : payload?.message) ??
-      `Lỗi hệ thống (HTTP ${res.status})`;
-    throw new ApiError(msg, res.status, payload?.regulationRef);
+    const inflight = inflightReads.get(path);
+    if (inflight) {
+      return inflight as Promise<T>;
+    }
   }
 
-  return res.json() as Promise<T>;
+  const execute = async (): Promise<T> => {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string> | undefined),
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+
+    if (!res.ok) {
+      let payload: any = {};
+      try {
+        payload = await res.json();
+      } catch {
+        // ignore non-json
+      }
+      if (
+        res.status === 401 &&
+        typeof window !== 'undefined' &&
+        !path.startsWith('/auth/login') &&
+        !path.startsWith('/auth/request-reset')
+      ) {
+        setStoredToken(null);
+        if (window.location.pathname !== '/login') {
+          window.location.replace('/login');
+        }
+      }
+      const msg =
+        (Array.isArray(payload?.message) ? payload.message[0] : payload?.message) ??
+        `Lỗi hệ thống (HTTP ${res.status})`;
+      throw new ApiError(msg, res.status, payload?.regulationRef);
+    }
+
+    const json = (await res.json()) as T;
+
+    // Invalidate directory/team cache automatically on related writes
+    if (method !== 'GET') {
+      if (path.startsWith('/users') || path.startsWith('/auth/profile')) {
+        clearApiReadCache('/users');
+      }
+      if (path.startsWith('/teams')) {
+        clearApiReadCache('/teams');
+      }
+    } else if (isCacheableGet) {
+      readCache.set(path, { expiresAt: Date.now() + READ_CACHE_TTL_MS, data: json });
+    }
+
+    return json;
+  };
+
+  if (isCacheableGet) {
+    const p = execute().finally(() => inflightReads.delete(path));
+    inflightReads.set(path, p);
+    return p;
+  }
+
+  return execute();
 }
 
 export async function downloadExcelExport(queryString: string): Promise<void> {

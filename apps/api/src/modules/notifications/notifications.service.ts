@@ -319,7 +319,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       <p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#334155;">${safeBody}</p>
       ${summaryTableHtml}
       ${blockerHtml}
-      <a href="${fullUrl}" style="display:inline-block;background:${palette.ctaBg};color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:10px;font-size:14px;font-weight:600;">${palette.ctaLabel}</a>
+      <a href="${escapeHtml(fullUrl)}" style="display:inline-block;background:${palette.ctaBg};color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:10px;font-size:14px;font-weight:600;">${palette.ctaLabel}</a>
     </div>
     <div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;line-height:1.5;">
       Thông báo tự động theo Quy chế làm việc Phòng ĐCKS (giờ im lặng 21h00–06h30). Vui lòng không trả lời email này.
@@ -399,7 +399,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   /**
    * Dispatches pending EMAIL rows in outbox_messages via Resend API.
    * Respects Quiet Hours (scheduledAt <= now) unless forceNow is true.
-   * Deduplicates identical pending emails in the same batch before sending.
+   * Bounded to max 15 per invocation to comfortably stay within Vercel 30s serverless timeout.
    */
   async dispatchPendingOutbox(options?: {
     forceNow?: boolean;
@@ -408,7 +408,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   }) {
     const forceNow = Boolean(options?.forceNow);
     const retryFailed = Boolean(options?.retryFailed);
-    const limit = Math.min(Math.max(options?.limit ?? 40, 1), 100);
+    const limit = Math.min(Math.max(options?.limit ?? 15, 1), 30);
     const now = new Date();
     const apiKey = process.env.RESEND_API_KEY?.trim();
     const emailFrom =
@@ -446,24 +446,28 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     // Deduplicate identical (recipient + subject) within pending batch so users never receive duplicate emails
     const seenKeys = new Set<string>();
     const toSend: typeof candidates = [];
-    let deduplicated = 0;
+    const duplicateIds: string[] = [];
 
     for (const msg of candidates) {
       const key = `${msg.recipient.toLowerCase()}::${msg.subject ?? ''}`;
       if (seenKeys.has(key)) {
-        await this.prisma.outboxMessage.update({
-          where: { id: msg.id },
-          data: {
-            status: 'SKIPPED_DUPLICATE',
-            lastError: 'Đã gộp bản ghi trùng trong hàng đợi',
-          },
-        });
-        deduplicated++;
+        duplicateIds.push(msg.id);
         continue;
       }
       seenKeys.add(key);
       toSend.push(msg);
     }
+
+    if (duplicateIds.length > 0) {
+      await this.prisma.outboxMessage.updateMany({
+        where: { id: { in: duplicateIds } },
+        data: {
+          status: 'SKIPPED_DUPLICATE',
+          lastError: 'Đã gộp bản ghi trùng trong hàng đợi',
+        },
+      });
+    }
+    const deduplicated = duplicateIds.length;
 
     let sent = 0;
     let failed = 0;
@@ -691,7 +695,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     const todayVnKey = toVietnamDateKey(now);
     const startOfTodayVn = new Date(`${todayVnKey}T00:00:00+07:00`);
 
-    const [tasks, mines, tpUsers, existingTodayOutbox] = await Promise.all([
+    const [tasks, mines, tpUsers, existingTodayOutbox, existingTodayNotifs] = await Promise.all([
       this.prisma.task.findMany({
         where: { status: { notIn: ['COMPLETED', 'CANCELED'] } },
         include: {
@@ -717,12 +721,21 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         },
         select: { channel: true, recipient: true, subject: true },
       }),
+      this.prisma.notification.findMany({
+        where: {
+          createdAt: { gte: startOfTodayVn },
+        },
+        select: { userId: true, title: true },
+      }),
     ]);
 
     const todayOutboxKeys = new Set(
       existingTodayOutbox.map(
         (m) => `${m.channel}::${m.recipient.toLowerCase()}::${m.subject ?? ''}`,
       ),
+    );
+    const todayNotifKeys = new Set(
+      existingTodayNotifs.map((n) => `${n.userId}::${n.title}`),
     );
 
     const counts = {
@@ -734,10 +747,27 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       pausedOver30Days: 0,
       expiringMines: 0,
       totalNotificationsCreated: 0,
+      notificationsDeduplicated: 0,
       outboxQueued: 0,
       outboxDeduplicated: 0,
       quietHoursDeferred,
       scheduledDeliveryAt: scheduledAt.toISOString(),
+    };
+
+    const createUniqueInAppNotification = async (data: {
+      userId: string;
+      title: string;
+      body: string;
+      link: string;
+    }) => {
+      const nKey = `${data.userId}::${data.title}`;
+      if (todayNotifKeys.has(nKey)) {
+        counts.notificationsDeduplicated++;
+        return;
+      }
+      todayNotifKeys.add(nKey);
+      await this.prisma.notification.create({ data });
+      counts.totalNotificationsCreated++;
     };
 
     const enqueueAppAndExternal = async (params: {
@@ -751,15 +781,12 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       severity?: 'OVERDUE' | 'DUE_SOON' | 'INFO';
       meta?: Record<string, any>;
     }) => {
-      await this.prisma.notification.create({
-        data: {
-          userId: params.userId,
-          title: params.title,
-          body: params.body,
-          link: params.link,
-        },
+      await createUniqueInAppNotification({
+        userId: params.userId,
+        title: params.title,
+        body: params.body,
+        link: params.link,
       });
-      counts.totalNotificationsCreated++;
 
       if (params.email) {
         const subject = `[QLCV Phòng ĐCKS] ${params.title}`;
@@ -790,7 +817,10 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
 
       // PRD Section 8.2: Never include confidential file/document details in Zalo ZBS payload
       if (params.phoneZalo) {
-        const key = `ZALO_ZBS::${params.phoneZalo.toLowerCase()}::`;
+        const zaloSubject = params.meta?.taskCode
+          ? `ZBS:${params.meta.taskCode}`
+          : params.title.slice(0, 120);
+        const key = `ZALO_ZBS::${params.phoneZalo.toLowerCase()}::${zaloSubject}`;
         if (todayOutboxKeys.has(key)) {
           counts.outboxDeduplicated++;
         } else {
@@ -799,7 +829,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
             data: {
               channel: 'ZALO_ZBS',
               recipient: params.phoneZalo,
-              subject: null,
+              subject: zaloSubject,
               payload: { template: 'QLCV_REMINDER_GENERIC', summary: params.zaloGenericSummary },
               status: 'PENDING',
               scheduledAt,
@@ -871,11 +901,15 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         });
       }
 
-      // Điều 10.3: Pending approval > 24h
+      // Điều 10.3: Pending approval > 24h (WAIT_TP uses ttApprovedAt when approved by TT first)
+      const approvalWaitSince =
+        t.status === 'WAIT_TP'
+          ? (t.ttApprovedAt ?? t.reportSubmittedAt)
+          : t.reportSubmittedAt;
       if (
         (t.status === 'WAIT_TT' || t.status === 'WAIT_TP') &&
-        t.reportSubmittedAt &&
-        now.getTime() - t.reportSubmittedAt.getTime() > 24 * 3600_000
+        approvalWaitSince &&
+        now.getTime() - approvalWaitSince.getTime() > 24 * 3600_000
       ) {
         counts.approvalOver24h++;
         const approverIds =
@@ -883,15 +917,12 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
             ? [t.team.leaderId]
             : tpUsers.map((u) => u.id);
         for (const aid of approverIds) {
-          await this.prisma.notification.create({
-            data: {
-              userId: aid,
-              title: `Quá 24h chờ duyệt (Điều 10.3): ${t.code}`,
-              body: `Nhiệm vụ "${t.title}" đang chờ xác nhận quá 24 giờ.`,
-              link: '/tasks',
-            },
+          await createUniqueInAppNotification({
+            userId: aid,
+            title: `Quá 24h chờ duyệt (Điều 10.3): ${t.code}`,
+            body: `Nhiệm vụ "${t.title}" đang chờ xác nhận quá 24 giờ.`,
+            link: '/tasks',
           });
-          counts.totalNotificationsCreated++;
         }
       }
 
@@ -930,15 +961,12 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       if (daysLeft <= 180) {
         counts.expiringMines++;
         if (m.ownerId) {
-          await this.prisma.notification.create({
-            data: {
-              userId: m.ownerId,
-              title: `Giấy phép mỏ sắp hết hạn (≤ 6 tháng): ${m.licenseNo ?? m.name}`,
-              body: `${m.name} hết hạn ngày ${toVietnamDateKey(m.expiryDate)}. Đề nghị tạo nhiệm vụ rà soát.`,
-              link: '/mines',
-            },
+          await createUniqueInAppNotification({
+            userId: m.ownerId,
+            title: `Giấy phép mỏ sắp hết hạn (≤ 6 tháng): ${m.licenseNo ?? m.name}`,
+            body: `${m.name} hết hạn ngày ${toVietnamDateKey(m.expiryDate)}. Đề nghị tạo nhiệm vụ rà soát.`,
+            link: '/mines',
           });
-          counts.totalNotificationsCreated++;
         }
       }
     }

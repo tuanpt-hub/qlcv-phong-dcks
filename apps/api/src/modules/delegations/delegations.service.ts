@@ -94,10 +94,14 @@ export class DelegationsService {
     }
 
     const input = parsed.data;
+    const now = new Date();
     const startsAt = new Date(input.startsAt);
     const endsAt = new Date(input.endsAt);
     if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime()) || endsAt <= startsAt) {
       throw new BadRequestException('Thời điểm kết thúc ủy quyền phải sau thời điểm bắt đầu.');
+    }
+    if (endsAt <= now) {
+      throw new BadRequestException('Thời điểm kết thúc ủy quyền phải nằm trong tương lai.');
     }
 
     const hasAnyPerm = Object.values(input.permissions).some(Boolean);
@@ -129,7 +133,23 @@ export class DelegationsService {
       );
     }
 
-    const now = new Date();
+    // Prevent overlapping ACTIVE / SCHEDULED delegations for the same deputy
+    const overlapping = await this.prisma.delegation.findFirst({
+      where: {
+        delegateeId: delegatee.id,
+        status: { in: ['ACTIVE', 'SCHEDULED'] },
+        revokedAt: null,
+        startsAt: { lt: endsAt },
+        endsAt: { gt: startsAt },
+      },
+      select: { id: true },
+    });
+    if (overlapping) {
+      throw new BadRequestException(
+        `Phó Trưởng phòng ${delegatee.fullName} đang có ủy quyền còn hiệu lực hoặc đã lên lịch trùng khoảng thời gian này. Vui lòng hủy ủy quyền cũ trước khi tạo mới.`,
+      );
+    }
+
     const status = startsAt <= now ? 'ACTIVE' : 'SCHEDULED';
 
     const created = await this.prisma.delegation.create({

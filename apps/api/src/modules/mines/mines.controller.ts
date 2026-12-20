@@ -52,7 +52,14 @@ export class MinesController {
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: Record<string, string | undefined>,
   ) {
-    return this.minesService.list(user, this.extractFilters(query));
+    const page = query.page ? Number(query.page) : undefined;
+    const pageSize = query.pageSize !== undefined ? Number(query.pageSize) : undefined;
+    const includeFacets = query.includeFacets !== 'false';
+    return this.minesService.list(user, this.extractFilters(query), {
+      page: page && Number.isFinite(page) ? page : undefined,
+      pageSize: pageSize !== undefined && Number.isFinite(pageSize) ? pageSize : undefined,
+      includeFacets,
+    });
   }
 
   @Get('mineral-types')
@@ -90,7 +97,11 @@ export class MinesController {
 
   @Post('import-xlsx')
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 10 * 1024 * 1024 },
+    }),
+  )
   async importExcel(
     @CurrentUser() user: AuthenticatedUser,
     @UploadedFile() file: Express.Multer.File,
@@ -124,6 +135,11 @@ export class MinesController {
       `attachment; filename="CSDL_Mo_KhoangSan_${toVietnamDateKey(new Date())}.xlsx"`,
     );
     res.send(buffer);
+  }
+
+  @Get(':id')
+  async getOne(@Param('id') id: string) {
+    return this.minesService.getOne(id);
   }
 
   @Post()

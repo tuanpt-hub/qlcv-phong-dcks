@@ -96,8 +96,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [loading, user, router]);
 
+  const lastNotifFetchRef = React.useRef<number>(0);
+
   useEffect(() => {
     if (!user) return;
+    const now = Date.now();
+    if (pathname !== '/notifications' && now - lastNotifFetchRef.current < 20_000) {
+      return;
+    }
+    lastNotifFetchRef.current = now;
     apiFetch<{ unreadCount: number }>('/notifications?limit=1')
       .then((res) => setUnreadCount(res.unreadCount))
       .catch(() => {});

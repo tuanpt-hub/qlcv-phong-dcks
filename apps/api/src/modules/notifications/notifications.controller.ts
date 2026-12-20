@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import {
   Body,
   Controller,
@@ -20,6 +21,13 @@ import {
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { NotificationsService } from './notifications.service';
 
+function isTimingSafeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
 @ApiTags('Notifications & Reminder Scheduler (M10)')
 @Controller('notifications')
 export class NotificationsController {
@@ -31,8 +39,12 @@ export class NotificationsController {
    */
   @Get('cron-sweep')
   async cronSweep(@Headers('authorization') authHeader?: string) {
-    const expected = process.env.CRON_SECRET;
-    if (!expected || authHeader !== `Bearer ${expected}`) {
+    const expected = process.env.CRON_SECRET?.trim();
+    if (
+      !expected ||
+      !authHeader ||
+      !isTimingSafeEqual(authHeader, `Bearer ${expected}`)
+    ) {
       throw new UnauthorizedException('Invalid Vercel Cron secret.');
     }
     return this.notificationsService.executeReminderSweep();
@@ -45,9 +57,10 @@ export class NotificationsController {
     @CurrentUser() user: AuthenticatedUser,
     @Query('limit') limit?: string,
   ) {
+    const parsed = limit ? Number(limit) : 50;
     return this.notificationsService.listForUser(
       user,
-      limit ? Number(limit) : 50,
+      Number.isFinite(parsed) ? parsed : 50,
     );
   }
 

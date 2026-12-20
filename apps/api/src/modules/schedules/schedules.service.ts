@@ -79,7 +79,7 @@ export class SchedulesService {
           },
         }),
         this.prisma.user.findMany({
-          where: { isActive: true, systemRole: { not: 'LDS' } },
+          where: { isActive: true, systemRole: { in: ['TP', 'PP', 'CV'] } },
           orderBy: [{ fullName: 'asc' }],
           select: {
             id: true,
@@ -150,6 +150,12 @@ export class SchedulesService {
       message: string;
     }> = [];
 
+    const canSeeAllTaskCodes =
+      actor.systemRole === 'TP' ||
+      actor.systemRole === 'PP' ||
+      actor.systemRole === 'LDS' ||
+      actor.systemRole === 'ADMIN';
+
     const staffById = new Map(staff.map((s) => [s.id, s]));
     const slotsByUser = new Map<string, typeof slots>();
     for (const s of slots) {
@@ -164,13 +170,15 @@ export class SchedulesService {
       if (leaveSlots.length > 0) {
         const urgentUserTasks = dueTasksInWeek.filter((t) => t.ownerId === u.id);
         if (urgentUserTasks.length > 0) {
+          const codeHint =
+            canSeeAllTaskCodes || u.id === actor.id
+              ? ` (${urgentUserTasks.map((t) => t.code).join(', ')})`
+              : '';
           warnings.push({
             type: 'LEAVE_WITH_DUE_TASK',
             userId: u.id,
             userName: u.fullName,
-            message: `${u.fullName} đăng ký nghỉ phép trong tuần nhưng có ${urgentUserTasks.length} nhiệm vụ sắp đến hạn (${urgentUserTasks
-              .map((t) => t.code)
-              .join(', ')}).`,
+            message: `${u.fullName} đăng ký nghỉ phép trong tuần nhưng có ${urgentUserTasks.length} nhiệm vụ sắp đến hạn${codeHint}.`,
           });
         }
       }
@@ -424,6 +432,28 @@ export class SchedulesService {
     }
 
     await this.prisma.schedule.delete({ where: { id: existing.id } });
+
+    const weekMeta = await this.prisma.scheduleWeek.findUnique({
+      where: { weekStartDate: existing.weekStartDate },
+    });
+    if (weekMeta?.isApproved && actor.systemRole !== 'TP') {
+      const weekStartKey = existing.weekStartDate.toISOString().slice(0, 10);
+      const tpUsers = await this.prisma.user.findMany({
+        where: { systemRole: 'TP', isActive: true },
+        select: { id: true },
+      });
+      if (tpUsers.length > 0) {
+        await this.prisma.notification.createMany({
+          data: tpUsers.map((tp) => ({
+            userId: tp.id,
+            title: `[MỚI] ${actor.fullName} xóa mục lịch tuần ${weekStartKey} sau khi đã duyệt`,
+            body: existing.content,
+            link: `/schedules?weekStart=${weekStartKey}`,
+          })),
+        });
+      }
+    }
+
     return { deleted: true, id: existing.id };
   }
 

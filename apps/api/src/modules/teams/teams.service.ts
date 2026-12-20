@@ -21,7 +21,7 @@ import { assertActionAllowed } from '../../common/guards/rbac.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { getMondayDateKey } from '../schedules/schedules.service';
-import { TASK_INCLUDE } from '../tasks/tasks.service';
+import { TASK_LIST_INCLUDE } from '../tasks/tasks.service';
 
 @Injectable()
 export class TeamsService {
@@ -31,8 +31,24 @@ export class TeamsService {
   ) {}
 
   async listScoped(actor: AuthenticatedUser) {
+    const canSeeAllTeams =
+      actor.systemRole === 'TP' ||
+      actor.systemRole === 'PP' ||
+      actor.systemRole === 'LDS' ||
+      actor.systemRole === 'ADMIN';
+
     const teams = await this.prisma.team.findMany({
-      where: { isArchived: false },
+      where: {
+        isArchived: false,
+        ...(canSeeAllTeams
+          ? {}
+          : {
+              OR: [
+                { leaderId: actor.id },
+                { members: { some: { userId: actor.id } } },
+              ],
+            }),
+      },
       orderBy: { name: 'asc' },
       include: {
         leader: {
@@ -175,7 +191,12 @@ export class TeamsService {
       this.prisma.task.findMany({
         where: { teamId: team.id, status: { not: 'CANCELED' } },
         orderBy: [{ dueDate: 'asc' }, { seqNo: 'desc' }],
-        include: TASK_INCLUDE,
+        include: {
+          ...TASK_LIST_INCLUDE,
+          subTasks: {
+            select: { id: true, code: true, title: true, status: true, ownerId: true },
+          },
+        },
       }),
       this.prisma.schedule.findMany({
         where: {
@@ -203,21 +224,36 @@ export class TeamsService {
         daysRemaining: calendarDaysDiff(t.dueDate, now),
       }));
 
-    // Merge recent activity logs across visible team tasks
-    const activityFeed = tasks
-      .flatMap((t) =>
-        t.logs.map((l) => ({
-          ...l,
-          taskId: t.id,
-          taskCode: t.code,
-          taskTitle: t.title,
-        })),
-      )
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      )
-      .slice(0, 40);
+    // Fetch only the 40 most recent activity logs across visible team tasks via indexed query
+    const visibleTaskIds = tasks.map((t) => t.id);
+    const taskLookup = new Map(tasks.map((t) => [t.id, t]));
+    const recentLogs =
+      visibleTaskIds.length > 0
+        ? await this.prisma.taskLog.findMany({
+            where: { taskId: { in: visibleTaskIds } },
+            orderBy: { createdAt: 'desc' },
+            take: 40,
+            include: {
+              actor: {
+                select: {
+                  id: true,
+                  fullName: true,
+                  officialTitle: true,
+                  systemRole: true,
+                },
+              },
+            },
+          })
+        : [];
+
+    const activityFeed = recentLogs.map((l) => {
+      const tk = taskLookup.get(l.taskId);
+      return {
+        ...l,
+        taskCode: tk?.code ?? '',
+        taskTitle: tk?.title ?? '',
+      };
+    });
 
     const waitTtQueue = tasks.filter((t) => t.status === 'WAIT_TT');
 
@@ -389,6 +425,15 @@ export class TeamsService {
         await tx.teamMember.deleteMany({ where: { teamId: team.id } });
         await tx.teamMember.createMany({
           data: syncedMembers.map((userId) => ({ teamId: team.id, userId })),
+          skipDuplicates: true,
+        });
+      } else if (input.leaderId !== undefined || input.coordinatorId !== undefined) {
+        const mustEnsure = Array.from(
+          new Set([nextLeaderId, ...(nextCoordId ? [nextCoordId] : [])]),
+        );
+        await tx.teamMember.createMany({
+          data: mustEnsure.map((userId) => ({ teamId: team.id, userId })),
+          skipDuplicates: true,
         });
       }
 

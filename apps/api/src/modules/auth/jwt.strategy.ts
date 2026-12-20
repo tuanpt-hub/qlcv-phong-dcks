@@ -11,9 +11,26 @@ import {
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 
+const DEV_FALLBACK_JWT_SECRET =
+  'dev-only-jwt-secret-min-32-chars-qlcv-dcks-2026';
+
+export function resolveJwtSecret(): string {
+  const configured = process.env.JWT_SECRET?.trim();
+  if (configured && configured.length >= 32) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'FATAL: JWT_SECRET environment variable must be set (min 32 chars) in production.',
+    );
+  }
+  return configured || DEV_FALLBACK_JWT_SECRET;
+}
+
 export interface JwtPayload {
   sub: string;
   username: string;
+  tv?: number;
 }
 
 @Injectable()
@@ -22,21 +39,32 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey:
-        process.env.JWT_SECRET ??
-        'change-me-in-production-min-32-chars-qlcv-dcks-2026',
+      secretOrKey: resolveJwtSecret(),
     });
   }
 
   /**
-   * Loads live user state, team leaderships, active delegation, and admin permissionOverrides
-   * on every request so role/permission updates take effect immediately without stale JWT claims.
+   * Loads lean live user state (without base64 avatarUrl / passwordHash / communesList),
+   * verifies tokenVersion for instant session revocation, and automatically honors
+   * both ACTIVE and due SCHEDULED delegations (Điều 5.7).
    */
   async validate(payload: JwtPayload): Promise<AuthenticatedUser> {
     const now = new Date();
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
-      include: {
+      select: {
+        id: true,
+        username: true,
+        fullName: true,
+        email: true,
+        phoneZalo: true,
+        officialTitle: true,
+        areaSummary: true,
+        themePref: true,
+        systemRole: true,
+        isActive: true,
+        tokenVersion: true,
+        permissionOverrides: true,
         ledTeams: {
           where: { isArchived: false },
           select: { id: true },
@@ -46,7 +74,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         },
         delegationsRecv: {
           where: {
-            status: 'ACTIVE',
+            status: { in: ['ACTIVE', 'SCHEDULED'] },
+            revokedAt: null,
             startsAt: { lte: now },
             endsAt: { gte: now },
           },
@@ -58,6 +87,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Tài khoản không tồn tại hoặc đã bị khóa.');
+    }
+
+    if (payload.tv !== undefined && payload.tv !== user.tokenVersion) {
+      throw new UnauthorizedException(
+        'Phiên đăng nhập đã hết hiệu lực do thay đổi mật khẩu hoặc bảo mật. Vui lòng đăng nhập lại.',
+      );
     }
 
     const rawDelegation =
@@ -98,7 +133,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       fullName: user.fullName,
       email: user.email,
       phoneZalo: user.phoneZalo,
-      avatarUrl: user.avatarUrl,
+      avatarUrl: null,
       officialTitle: user.officialTitle,
       areaSummary: user.areaSummary,
       themePref: user.themePref,

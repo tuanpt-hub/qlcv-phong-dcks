@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
 import {
   AlignmentType,
@@ -22,8 +22,10 @@ import {
 } from '@qlcv/shared';
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { sanitizeExcelCell } from '../../common/utils/excel.util';
 
 const ALLOWED_TITLES = new Set<string>(REPORT_OFFICIAL_TITLES);
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Normalizes any staff title strictly to one of the 3 official administrative titles:
@@ -48,8 +50,20 @@ export class ReportsService {
    * - Annual table strictly displays ONLY 3 official titles: Trưởng phòng, Phó trưởng phòng, Chuyên viên.
    */
   async getSummary(actor: AuthenticatedUser, from?: string, to?: string) {
+    if (from && !DATE_KEY_RE.test(from)) {
+      throw new BadRequestException('Ngày bắt đầu (from) phải theo định dạng YYYY-MM-DD.');
+    }
+    if (to && !DATE_KEY_RE.test(to)) {
+      throw new BadRequestException('Ngày kết thúc (to) phải theo định dạng YYYY-MM-DD.');
+    }
     const fromDate = from ? new Date(`${from}T00:00:00+07:00`) : null;
     const toDate = to ? new Date(`${to}T23:59:59+07:00`) : null;
+    if (
+      (fromDate && Number.isNaN(fromDate.getTime())) ||
+      (toDate && Number.isNaN(toDate.getTime()))
+    ) {
+      throw new BadRequestException('Khoảng thời gian báo cáo không hợp lệ.');
+    }
 
     let allowedUserIds: Set<string> | null = null;
     if (actor.systemRole === 'CV') {
@@ -227,8 +241,8 @@ export class ReportsService {
 
     for (const s of report.staffMetrics) {
       ws.addRow([
-        s.fullName,
-        s.officialTitle,
+        sanitizeExcelCell(s.fullName),
+        sanitizeExcelCell(s.officialTitle),
         s.totalOwned,
         s.totalCoOwned,
         s.completedCount,

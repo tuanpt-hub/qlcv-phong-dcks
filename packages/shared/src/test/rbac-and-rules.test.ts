@@ -128,13 +128,32 @@ describe('Shared RBAC & Workflow Rules (PRD v2.0)', () => {
     assert.equal(toVietnamDateKey(shifted), '2027-01-19');
   });
 
-  it('Admin granular permissionOverrides can grant or revoke individual actions per user', () => {
+  it('Admin granular permissionOverrides can grant or revoke individual actions per user without bypassing LDS or resource scope', () => {
     const cvWithExtra: ActorContext = {
       ...cv,
-      permissionOverrides: { import_eoffice: true, edit_mine: false },
+      permissionOverrides: {
+        import_eoffice: true,
+        edit_mine: false,
+        approve_tt: true,
+        edit_task_execution: true,
+        report_complete: true,
+      },
     };
     assert.equal(canDo(cvWithExtra, 'import_eoffice').allowed, true);
     assert.equal(canDo(cvWithExtra, 'edit_mine').allowed, false);
     assert.equal(canDo(cvWithExtra, 'assign_any').allowed, false);
+    // Resource-scoped overrides MUST NOT bypass ownership/team leadership checks
+    assert.equal(canDo(cvWithExtra, 'approve_tt', { teamId: 't3', teamLeaderId: 'u-pp' }).allowed, false);
+    assert.equal(canDo(cvWithExtra, 'edit_task_execution', { ownerId: 'u-other', teamId: 't3' }).allowed, false);
+    assert.equal(canDo(cvWithExtra, 'report_complete', { ownerId: 'u-other' }).allowed, false);
+
+    // LDS read-only (Điều 15) cannot be bypassed via permissionOverrides
+    const ldsWithOverrides: ActorContext = {
+      ...lds,
+      permissionOverrides: { approve_tp: true, edit_mine: true },
+    };
+    assert.equal(canDo(ldsWithOverrides, 'approve_tp').allowed, false);
+    assert.equal(canDo(ldsWithOverrides, 'edit_mine').allowed, false);
+    assert.equal(canDo(ldsWithOverrides, 'give_lds_directive').allowed, true);
   });
 });

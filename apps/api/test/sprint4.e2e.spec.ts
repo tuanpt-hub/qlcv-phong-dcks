@@ -206,8 +206,18 @@ describe('Sprint 4 Integration & RBAC Suite (M09 Mines DB & Reports, M10 Notific
       .post('/api/notifications/run-sweep')
       .set('Authorization', `Bearer ${tp.token}`)
       .expect(201);
-    expect(sweep.body.totalNotificationsCreated).toBeGreaterThan(0);
+    expect(
+      sweep.body.totalNotificationsCreated +
+        (sweep.body.notificationsDeduplicated ?? 0),
+    ).toBeGreaterThan(0);
     expect(sweep.body.expiringMines).toBeGreaterThanOrEqual(2);
+
+    // Second sweep on the same day must deduplicate in-app notifications (0 duplicates)
+    const sweep2 = await request(app.getHttpServer())
+      .post('/api/notifications/run-sweep')
+      .set('Authorization', `Bearer ${tp.token}`)
+      .expect(201);
+    expect(sweep2.body.totalNotificationsCreated).toBe(0);
 
     const outbox = await request(app.getHttpServer())
       .get('/api/notifications/outbox')

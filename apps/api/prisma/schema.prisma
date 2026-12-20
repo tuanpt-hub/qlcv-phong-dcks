@@ -101,8 +101,9 @@ model User {
   themePref           String    @default("light") @map("theme_pref") @db.VarChar(16)
   notifPrefs          Json      @default("{}") @map("notif_prefs")
   permissionOverrides Json      @default("{}") @map("permission_overrides")
+  tokenVersion        Int       @default(0) @map("token_version")
   createdAt           DateTime  @default(now()) @map("created_at")
-  updatedAt        DateTime  @updatedAt @map("updated_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
 
   ledTeams          Team[]          @relation("TeamLeader")
   coordinatedTeams  Team[]          @relation("TeamCoordinator")
@@ -200,6 +201,7 @@ model Task {
   blockerNote            String?      @map("blocker_note")
   lastProgressUpdatedAt  DateTime?    @map("last_progress_updated_at")
   reportSubmittedAt      DateTime?    @map("report_submitted_at")
+  ttApprovedAt           DateTime?    @map("tt_approved_at")
   completedAt            DateTime?    @map("completed_at")
   ttNote                 String?      @map("tt_note")
   tpNote                 String?      @map("tp_note")
@@ -227,6 +229,10 @@ model Task {
   @@index([teamId])
   @@index([status])
   @@index([dueDate])
+  @@index([parentTaskId])
+  @@index([mineId])
+  @@index([procedureId])
+  @@index([docInNo])
   @@map("tasks")
 }
 
@@ -243,6 +249,7 @@ model TaskPause {
   task      Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
   createdBy User @relation(fields: [createdById], references: [id])
 
+  @@index([taskId, resumedAt])
   @@map("task_pauses")
 }
 
@@ -257,6 +264,7 @@ model TaskResultDoc {
 
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
+  @@index([taskId])
   @@map("task_result_docs")
 }
 
@@ -387,6 +395,7 @@ model Delegation {
   delegator User @relation("Delegator", fields: [delegatorId], references: [id])
   delegatee User @relation("Delegatee", fields: [delegateeId], references: [id])
 
+  @@index([delegateeId, status, startsAt, endsAt])
   @@map("delegations")
 }
 
@@ -420,6 +429,7 @@ model Notification {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, isRead])
+  @@index([userId, createdAt])
   @@map("notifications")
 }
 
@@ -435,6 +445,7 @@ model OutboxMessage {
   scheduledAt DateTime  @default(now()) @map("scheduled_at")
   sentAt      DateTime? @map("sent_at")
 
+  @@index([channel, status, scheduledAt])
   @@map("outbox_messages")
 }
 

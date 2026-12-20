@@ -1,12 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import {
+  ACTION_CATALOG,
   ACTION_CODES,
   ActionCode,
   AdminCreateUserSchema,
@@ -17,9 +19,18 @@ import {
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { assertActionAllowed } from '../../common/guards/rbac.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import {
+  decodeDataUriAvatar,
+  toAvatarReferenceUrl,
+} from '../../common/utils/avatar.util';
 import { AuditService } from '../audit/audit.service';
 
 const VALID_ACTIONS = new Set<string>(ACTION_CODES);
+const SENSITIVE_ACTIONS = new Set<string>(
+  ACTION_CATALOG.filter((a) => a.sensitive).map((a) => a.code),
+);
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function sanitizeOverrides(
   raw: Record<string, boolean | null> | undefined,
@@ -41,25 +52,48 @@ export class UsersService {
     private readonly auditService: AuditService,
   ) {}
 
-  async listActiveDirectory() {
-    const users = await this.prisma.user.findMany({
-      where: { isActive: true },
-      orderBy: [{ systemRole: 'asc' }, { fullName: 'asc' }],
-      select: {
-        id: true,
-        username: true,
-        fullName: true,
-        email: true,
-        phoneZalo: true,
-        avatarUrl: true,
-        zaloVerified: true,
-        systemRole: true,
-        officialTitle: true,
-        areaSummary: true,
-        ledTeams: { select: { id: true, name: true } },
-        teamMemberships: { select: { teamId: true } },
-      },
+  async getAvatarBinary(
+    userId: string,
+  ): Promise<{ mimeType: string; buffer: Buffer } | null> {
+    if (!UUID_REGEX.test(userId)) return null;
+    const row = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { avatarUrl: true, isActive: true },
     });
+    if (!row || !row.isActive || !row.avatarUrl) return null;
+    return decodeDataUriAvatar(row.avatarUrl);
+  }
+
+  async listActiveDirectory() {
+    const [users, usersWithAvatar] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { isActive: true },
+        orderBy: [{ systemRole: 'asc' }, { fullName: 'asc' }],
+        select: {
+          id: true,
+          username: true,
+          fullName: true,
+          email: true,
+          phoneZalo: true,
+          zaloVerified: true,
+          systemRole: true,
+          officialTitle: true,
+          areaSummary: true,
+          updatedAt: true,
+          ledTeams: {
+            where: { isArchived: false },
+            select: { id: true, name: true },
+          },
+          teamMemberships: { select: { teamId: true } },
+        },
+      }),
+      this.prisma.user.findMany({
+        where: { isActive: true, avatarUrl: { not: null } },
+        select: { id: true, updatedAt: true },
+      }),
+    ]);
+
+    const avatarSet = new Set(usersWithAvatar.map((u) => u.id));
 
     return users.map((u) => ({
       id: u.id,
@@ -67,7 +101,7 @@ export class UsersService {
       fullName: u.fullName,
       email: u.email,
       phoneZalo: u.phoneZalo,
-      avatarUrl: u.avatarUrl,
+      avatarUrl: toAvatarReferenceUrl(u.id, avatarSet.has(u.id), u.updatedAt),
       zaloVerified: u.zaloVerified,
       systemRole: u.systemRole,
       officialTitle: u.officialTitle,
@@ -158,6 +192,48 @@ export class UsersService {
     };
   }
 
+  private assertSeparationOfDuties(params: {
+    actor: AuthenticatedUser;
+    targetRole?: string;
+    nextRole?: string;
+    overrides?: Partial<Record<ActionCode, boolean>>;
+    isSelf?: boolean;
+  }) {
+    const isTP = params.actor.systemRole === 'TP';
+
+    if (params.isSelf && params.overrides && Object.keys(params.overrides).length > 0) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        message: 'Không được tự cấp hoặc sửa danh sách phân quyền chi tiết cho chính mình.',
+        regulationRef: 'Phụ lục I.1đ Quy chế làm việc',
+      });
+    }
+
+    if (!isTP) {
+      if (params.targetRole === 'TP' || params.nextRole === 'TP') {
+        throw new ForbiddenException({
+          statusCode: 403,
+          message:
+            'Quản trị kỹ thuật CNTT không có thẩm quyền tạo, nâng cấp, sửa đổi hoặc khóa tài khoản Trưởng phòng.',
+          regulationRef: 'Phụ lục I.1đ & Điều 5 Quy chế làm việc',
+        });
+      }
+
+      if (params.overrides) {
+        const forbiddenSensitive = Object.entries(params.overrides).find(
+          ([code, val]) => val === true && SENSITIVE_ACTIONS.has(code),
+        );
+        if (forbiddenSensitive) {
+          throw new ForbiddenException({
+            statusCode: 403,
+            message: `Chỉ Trưởng phòng mới có thẩm quyền cấp quyền nhạy cảm "${forbiddenSensitive[0]}".`,
+            regulationRef: 'Phụ lục I.1đ Quy chế làm việc',
+          });
+        }
+      }
+    }
+  }
+
   async createUser(
     actor: AuthenticatedUser,
     rawInput: unknown,
@@ -184,6 +260,13 @@ export class UsersService {
       throw new BadRequestException(strength.message);
     }
 
+    const cleanOverrides = sanitizeOverrides(input.permissionOverrides);
+    this.assertSeparationOfDuties({
+      actor,
+      nextRole: input.systemRole,
+      overrides: cleanOverrides,
+    });
+
     const duplicate = await this.prisma.user.findFirst({
       where: {
         OR: [{ username: input.username }, { email: input.email }],
@@ -199,7 +282,6 @@ export class UsersService {
     }
 
     const passwordHash = await bcrypt.hash(input.password, 10);
-    const cleanOverrides = sanitizeOverrides(input.permissionOverrides);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -274,7 +356,7 @@ export class UsersService {
 
     const existing = await this.prisma.user.findUnique({
       where: { id: targetId },
-      include: { ledTeams: { select: { id: true } } },
+      include: { ledTeams: { where: { isArchived: false }, select: { id: true } } },
     });
     if (!existing) throw new NotFoundException('Không tìm thấy tài khoản người dùng.');
 
@@ -286,11 +368,25 @@ export class UsersService {
     }
 
     const input = parsed.data;
+    const nextOverrides =
+      input.permissionOverrides !== undefined
+        ? sanitizeOverrides(input.permissionOverrides)
+        : undefined;
+
+    this.assertSeparationOfDuties({
+      actor,
+      targetRole: existing.systemRole,
+      nextRole: input.systemRole,
+      overrides: nextOverrides,
+      isSelf: targetId === actor.id,
+    });
 
     // Prevent locking/demoting self out of admin_system
     if (targetId === actor.id) {
       if (input.isActive === false) {
-        throw new BadRequestException('Không thể tự khóa tài khoản đang đăng nhập của chính bạn.');
+        throw new BadRequestException(
+          'Không thể tự khóa tài khoản đang đăng nhập của chính bạn.',
+        );
       }
       if (
         input.systemRole &&
@@ -299,6 +395,21 @@ export class UsersService {
       ) {
         throw new BadRequestException(
           'Không thể tự hạ vai trò Quản trị/Trưởng phòng của chính tài khoản đang đăng nhập.',
+        );
+      }
+    }
+
+    // Prevent disabling or demoting the last active TP
+    if (
+      existing.systemRole === 'TP' &&
+      (input.isActive === false || (input.systemRole && input.systemRole !== 'TP'))
+    ) {
+      const activeTpCount = await this.prisma.user.count({
+        where: { systemRole: 'TP', isActive: true, NOT: { id: targetId } },
+      });
+      if (activeTpCount === 0) {
+        throw new BadRequestException(
+          'Hệ thống phải duy trì ít nhất 01 tài khoản Trưởng phòng đang hoạt động.',
         );
       }
     }
@@ -313,10 +424,7 @@ export class UsersService {
       }
     }
 
-    const nextOverrides =
-      input.permissionOverrides !== undefined
-        ? sanitizeOverrides(input.permissionOverrides)
-        : undefined;
+    const shouldRevokeSessions = input.isActive === false;
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (input.memberTeamIds !== undefined) {
@@ -361,6 +469,7 @@ export class UsersService {
           ...(nextOverrides !== undefined
             ? { permissionOverrides: nextOverrides as Prisma.InputJsonValue }
             : {}),
+          ...(shouldRevokeSessions ? { tokenVersion: { increment: 1 } } : {}),
         },
         select: {
           id: true,
@@ -409,13 +518,30 @@ export class UsersService {
     });
 
     if (targetId === actor.id) {
-      throw new BadRequestException('Không thể tự khóa tài khoản đang đăng nhập của chính bạn.');
+      throw new BadRequestException(
+        'Không thể tự khóa tài khoản đang đăng nhập của chính bạn.',
+      );
     }
 
     const existing = await this.prisma.user.findUnique({ where: { id: targetId } });
     if (!existing) throw new NotFoundException('Không tìm thấy tài khoản.');
 
+    this.assertSeparationOfDuties({
+      actor,
+      targetRole: existing.systemRole,
+    });
+
     const nextActive = !existing.isActive;
+    if (!nextActive && existing.systemRole === 'TP') {
+      const otherTp = await this.prisma.user.count({
+        where: { systemRole: 'TP', isActive: true, NOT: { id: targetId } },
+      });
+      if (otherTp === 0) {
+        throw new BadRequestException(
+          'Không thể khóa tài khoản Trưởng phòng hoạt động duy nhất của hệ thống.',
+        );
+      }
+    }
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (!nextActive) {
@@ -429,7 +555,9 @@ export class UsersService {
         where: { id: targetId },
         data: {
           isActive: nextActive,
-          ...(nextActive ? { failedLoginCount: 0, lockedUntil: null } : {}),
+          ...(!nextActive
+            ? { tokenVersion: { increment: 1 } }
+            : { failedLoginCount: 0, lockedUntil: null }),
         },
         select: { id: true, username: true, fullName: true, isActive: true },
       });
@@ -464,6 +592,12 @@ export class UsersService {
       resourceId: targetId,
       ipAddress,
     });
+
+    const existing = await this.prisma.user.findUnique({
+      where: { id: targetId },
+      select: { id: true, systemRole: true },
+    });
+    if (!existing) throw new NotFoundException('Không tìm thấy tài khoản.');
 
     const updated = await this.prisma.user.update({
       where: { id: targetId },
@@ -500,6 +634,17 @@ export class UsersService {
       ipAddress,
     });
 
+    const existing = await this.prisma.user.findUnique({
+      where: { id: targetId },
+      select: { id: true, systemRole: true },
+    });
+    if (!existing) throw new NotFoundException('Không tìm thấy tài khoản.');
+
+    this.assertSeparationOfDuties({
+      actor,
+      targetRole: existing.systemRole,
+    });
+
     const parsed = AdminResetPasswordSchema.safeParse(rawInput);
     if (!parsed.success) {
       throw new BadRequestException(
@@ -515,7 +660,12 @@ export class UsersService {
     const passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
     const updated = await this.prisma.user.update({
       where: { id: targetId },
-      data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+      data: {
+        passwordHash,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        tokenVersion: { increment: 1 },
+      },
       select: { id: true, username: true, fullName: true },
     });
 
@@ -526,7 +676,7 @@ export class UsersService {
       resourceType: 'user',
       resourceId: targetId,
       outcome: 'ALLOWED',
-      reason: `Quản trị viên đặt lại mật khẩu chuẩn TK-03 cho @${updated.username}`,
+      reason: `Quản trị viên đặt lại mật khẩu chuẩn TK-03 & thu hồi phiên cũ cho @${updated.username}`,
       ipAddress,
     });
 
