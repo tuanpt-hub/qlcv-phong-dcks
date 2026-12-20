@@ -146,14 +146,33 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  private formatVnDate(dateKey: string): string {
+    const [y, m, d] = dateKey.split('-');
+    if (!y || !m || !d) return dateKey;
+    return `${d}/${m}/${y}`;
+  }
+
   private buildEmailHtml(params: {
     subject: string;
     title: string;
     body: string;
     link?: string | null;
+    severity?: 'OVERDUE' | 'DUE_SOON' | 'INFO';
+    meta?: {
+      badgeText?: string;
+      taskCode?: string;
+      teamName?: string;
+      ownerName?: string;
+      docInNo?: string | null;
+      dueDateVn?: string;
+      daysText?: string;
+      progressPct?: number;
+      hasBlocker?: boolean;
+      blockerNote?: string | null;
+    };
   }): { html: string; text: string } {
     const appBase =
-      process.env.WEB_APP_URL?.trim() || 'https://qlcv-phong-dcks.vercel.app';
+      process.env.WEB_APP_URL?.trim() || 'https://www.dcks.io.vn';
     const fullUrl = params.link
       ? params.link.startsWith('http')
         ? params.link
@@ -167,30 +186,153 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
 
+    const inferredSeverity: 'OVERDUE' | 'DUE_SOON' | 'INFO' =
+      params.severity ??
+      (/quá hạn/i.test(params.subject) || /quá hạn/i.test(params.title)
+        ? 'OVERDUE'
+        : /sắp đến hạn/i.test(params.subject) || /sắp đến hạn/i.test(params.title)
+          ? 'DUE_SOON'
+          : 'INFO');
+
+    const palette =
+      inferredSeverity === 'OVERDUE'
+        ? {
+            headerBg: '#dc2626',
+            badgeBg: '#fef2f2',
+            badgeBorder: '#fecaca',
+            badgeText: '#b91c1c',
+            ctaBg: '#dc2626',
+            ctaLabel: 'Xử lý nhiệm vụ quá hạn →',
+            barColor: '#dc2626',
+            defaultBadge: 'CẢNH BÁO QUÁ HẠN',
+          }
+        : inferredSeverity === 'DUE_SOON'
+          ? {
+              headerBg: '#d97706',
+              badgeBg: '#fffbeb',
+              badgeBorder: '#fde68a',
+              badgeText: '#b45309',
+              ctaBg: '#d97706',
+              ctaLabel: 'Cập nhật tiến độ ngay →',
+              barColor: '#d97706',
+              defaultBadge: 'NHẮC SẮP ĐẾN HẠN',
+            }
+          : {
+              headerBg: '#1d4ed8',
+              badgeBg: '#eff6ff',
+              badgeBorder: '#bfdbfe',
+              badgeText: '#1d4ed8',
+              ctaBg: '#2563eb',
+              ctaLabel: 'Mở hệ thống QLCV →',
+              barColor: '#2563eb',
+              defaultBadge: 'THÔNG BÁO HỆ THỐNG',
+            };
+
     const safeTitle = escapeHtml(params.title);
     const safeBody = escapeHtml(params.body).replace(/\n/g, '<br/>');
+    const badgeLabel = escapeHtml(params.meta?.badgeText || palette.defaultBadge);
+
+    const meta = params.meta;
+    const summaryRows: Array<{ label: string; valueHtml: string; textVal: string }> = [];
+
+    if (meta?.taskCode) {
+      summaryRows.push({
+        label: 'Mã nhiệm vụ',
+        valueHtml: `<span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#1d4ed8;">${escapeHtml(meta.taskCode)}</span>`,
+        textVal: meta.taskCode,
+      });
+    }
+    if (meta?.teamName) {
+      summaryRows.push({
+        label: 'Tổ công tác',
+        valueHtml: escapeHtml(meta.teamName),
+        textVal: meta.teamName,
+      });
+    }
+    if (meta?.ownerName) {
+      summaryRows.push({
+        label: 'Người chủ trì',
+        valueHtml: `<strong>${escapeHtml(meta.ownerName)}</strong>`,
+        textVal: meta.ownerName,
+      });
+    }
+    if (meta?.docInNo) {
+      summaryRows.push({
+        label: 'Số văn bản đến',
+        valueHtml: escapeHtml(meta.docInNo),
+        textVal: meta.docInNo,
+      });
+    }
+    if (meta?.dueDateVn) {
+      const daysPill = meta.daysText
+        ? ` <span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${palette.badgeBg};color:${palette.badgeText};border:1px solid ${palette.badgeBorder};">${escapeHtml(meta.daysText)}</span>`
+        : '';
+      summaryRows.push({
+        label: 'Hạn hoàn thành',
+        valueHtml: `<strong>${escapeHtml(meta.dueDateVn)}</strong>${daysPill}`,
+        textVal: meta.daysText ? `${meta.dueDateVn} (${meta.daysText})` : meta.dueDateVn,
+      });
+    }
+    if (typeof meta?.progressPct === 'number') {
+      const pct = Math.min(100, Math.max(0, Math.round(meta.progressPct)));
+      summaryRows.push({
+        label: 'Tiến độ hiện tại',
+        valueHtml: `<div style="display:flex;align-items:center;gap:8px;"><strong style="min-width:36px;">${pct}%</strong><div style="flex:1;max-width:180px;height:7px;background:#e2e8f0;border-radius:999px;overflow:hidden;"><div style="width:${pct}%;height:7px;background:${palette.barColor};border-radius:999px;"></div></div></div>`,
+        textVal: `${pct}%`,
+      });
+    }
+
+    const summaryTableHtml =
+      summaryRows.length > 0
+        ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:16px 0 18px 0;border:1px solid #e2e8f0;border-radius:12px;border-collapse:separate;overflow:hidden;background:#f8fafc;">
+            ${summaryRows
+              .map(
+                (r, idx) => `<tr>
+              <td style="padding:9px 14px;font-size:12.5px;color:#64748b;width:36%;vertical-align:top;${idx > 0 ? 'border-top:1px solid #e2e8f0;' : ''}">${r.label}</td>
+              <td style="padding:9px 14px;font-size:13px;color:#0f172a;vertical-align:top;${idx > 0 ? 'border-top:1px solid #e2e8f0;' : ''}">${r.valueHtml}</td>
+            </tr>`,
+              )
+              .join('')}
+          </table>`
+        : '';
+
+    const blockerHtml =
+      meta?.hasBlocker
+        ? `<div style="margin:0 0 18px 0;padding:10px 14px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;font-size:12.5px;color:#b91c1c;">
+            <strong>Vướng mắc đang ghi nhận:</strong> ${escapeHtml(meta.blockerNote || 'Đang có vướng mắc cần lãnh đạo xem xét.')}
+          </div>`
+        : '';
 
     const html = `<!doctype html>
 <html lang="vi">
 <body style="margin:0;padding:24px;background:#f4f7fe;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
-  <div style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden;">
-    <div style="background:#1d4ed8;padding:20px 24px;color:#ffffff;">
-      <div style="font-size:12px;letter-spacing:0.4px;opacity:0.9;text-transform:uppercase;">Sở Công Thương tỉnh Thanh Hóa</div>
+  <div style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
+    <div style="background:${palette.headerBg};padding:20px 24px;color:#ffffff;">
+      <div style="font-size:11.5px;letter-spacing:0.4px;opacity:0.92;text-transform:uppercase;">Sở Công Thương tỉnh Thanh Hóa</div>
       <div style="font-size:17px;font-weight:700;margin-top:4px;">QLCV – Phòng Địa chất và Khoáng sản</div>
     </div>
-    <div style="padding:24px;">
-      <h2 style="margin:0 0 12px 0;font-size:16px;color:#0f172a;">${safeTitle}</h2>
-      <p style="margin:0 0 20px 0;font-size:14px;line-height:1.6;color:#334155;">${safeBody}</p>
-      <a href="${fullUrl}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:10px;font-size:14px;font-weight:600;">Mở hệ thống QLCV</a>
+    <div style="padding:22px 24px;">
+      <div style="margin-bottom:10px;">
+        <span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:0.3px;background:${palette.badgeBg};color:${palette.badgeText};border:1px solid ${palette.badgeBorder};">${badgeLabel}</span>
+      </div>
+      <h2 style="margin:0 0 10px 0;font-size:16px;line-height:1.4;color:#0f172a;">${safeTitle}</h2>
+      <p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;color:#334155;">${safeBody}</p>
+      ${summaryTableHtml}
+      ${blockerHtml}
+      <a href="${fullUrl}" style="display:inline-block;background:${palette.ctaBg};color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:10px;font-size:14px;font-weight:600;">${palette.ctaLabel}</a>
     </div>
-    <div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
+    <div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;line-height:1.5;">
       Thông báo tự động theo Quy chế làm việc Phòng ĐCKS (giờ im lặng 21h00–06h30). Vui lòng không trả lời email này.
     </div>
   </div>
 </body>
 </html>`;
 
-    const text = `${params.title}\n\n${params.body}\n\nTruy cập hệ thống: ${fullUrl}\n— QLCV Phòng Địa chất và Khoáng sản, Sở Công Thương tỉnh Thanh Hóa`;
+    const summaryText =
+      summaryRows.length > 0
+        ? `\n${summaryRows.map((r) => `- ${r.label}: ${r.textVal}`).join('\n')}\n`
+        : '';
+    const text = `[${params.meta?.badgeText || palette.defaultBadge}] ${params.title}\n\n${params.body}${summaryText}\nTruy cập hệ thống: ${fullUrl}\n— QLCV Phòng Địa chất và Khoáng sản, Sở Công Thương tỉnh Thanh Hóa`;
     return { html, text };
   }
 
@@ -347,6 +489,16 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         title,
         body,
         link: typeof payload.link === 'string' ? payload.link : '/notifications',
+        severity:
+          payload.severity === 'OVERDUE' ||
+          payload.severity === 'DUE_SOON' ||
+          payload.severity === 'INFO'
+            ? payload.severity
+            : undefined,
+        meta:
+          payload.meta && typeof payload.meta === 'object'
+            ? payload.meta
+            : undefined,
       });
 
       const result = await this.sendViaResend({
@@ -544,7 +696,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         where: { status: { notIn: ['COMPLETED', 'CANCELED'] } },
         include: {
           owner: { select: { id: true, fullName: true, email: true, phoneZalo: true, zaloVerified: true } },
-          team: { select: { id: true, leaderId: true } },
+          team: { select: { id: true, name: true, leaderId: true } },
           pauses: { where: { resumedAt: null }, take: 1 },
         },
       }),
@@ -596,6 +748,8 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       body: string;
       zaloGenericSummary: string;
       link: string;
+      severity?: 'OVERDUE' | 'DUE_SOON' | 'INFO';
+      meta?: Record<string, any>;
     }) => {
       await this.prisma.notification.create({
         data: {
@@ -619,7 +773,13 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
               channel: 'EMAIL',
               recipient: params.email,
               subject,
-              payload: { title: params.title, body: params.body, link: params.link },
+              payload: {
+                title: params.title,
+                body: params.body,
+                link: params.link,
+                severity: params.severity ?? 'INFO',
+                meta: params.meta ?? null,
+              },
               status: 'PENDING',
               scheduledAt,
             },
@@ -655,27 +815,59 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         { status: t.status as SharedTaskStatus, dueDate: t.dueDate },
         now,
       );
+      const dueDateVn = this.formatVnDate(toVietnamDateKey(t.dueDate));
+      const daysDiff = calendarDaysDiff(t.dueDate, now);
 
       if (visual === 'OVERDUE') {
         counts.overdue++;
+        const overdueDays = Math.max(1, Math.abs(daysDiff));
+        const daysText = `Quá hạn ${overdueDays} ngày`;
         await enqueueAppAndExternal({
           userId: t.ownerId,
           email: t.owner.email,
           phoneZalo: t.owner.zaloVerified ? t.owner.phoneZalo : null,
           title: `Cảnh báo quá hạn: ${t.code}`,
-          body: `Nhiệm vụ "${t.title}" đã quá hạn (${toVietnamDateKey(t.dueDate)}).`,
+          body: `Nhiệm vụ "${t.title}" đã quá hạn hoàn thành (${dueDateVn}, chậm ${overdueDays} ngày). Đề nghị khẩn trương cập nhật tiến độ hoặc báo cáo vướng mắc tới Lãnh đạo phòng.`,
           zaloGenericSummary: `Bạn có nhiệm vụ ${t.code} đã quá hạn trên hệ thống QLCV Phòng ĐCKS.`,
           link: '/tasks',
+          severity: 'OVERDUE',
+          meta: {
+            badgeText: `CẢNH BÁO QUÁ HẠN · CHẬM ${overdueDays} NGÀY`,
+            taskCode: t.code,
+            teamName: t.team?.name ?? 'Nhiệm vụ trực tiếp',
+            ownerName: t.owner.fullName,
+            docInNo: t.docInNo,
+            dueDateVn,
+            daysText,
+            progressPct: t.progressPct,
+            hasBlocker: t.hasBlocker,
+            blockerNote: t.blockerNote,
+          },
         });
       } else if (visual === 'DUE_SOON') {
         counts.dueSoon++;
+        const daysLeft = Math.max(0, daysDiff);
+        const daysText = daysLeft === 0 ? 'Hạn hôm nay' : `Còn ${daysLeft} ngày`;
         await enqueueAppAndExternal({
           userId: t.ownerId,
           email: t.owner.email,
           title: `Nhắc sắp đến hạn (≤ 3 ngày): ${t.code}`,
-          body: `Nhiệm vụ "${t.title}" đến hạn ngày ${toVietnamDateKey(t.dueDate)}.`,
+          body: `Nhiệm vụ "${t.title}" sắp đến hạn hoàn thành vào ngày ${dueDateVn} (${daysText.toLowerCase()}). Đề nghị rà soát tiến độ và hoàn thiện sản phẩm đúng hạn.`,
           zaloGenericSummary: `Nhiệm vụ ${t.code} sắp đến hạn.`,
           link: '/tasks',
+          severity: 'DUE_SOON',
+          meta: {
+            badgeText: `NHẮC SẮP ĐẾN HẠN · ${daysText.toUpperCase()}`,
+            taskCode: t.code,
+            teamName: t.team?.name ?? 'Nhiệm vụ trực tiếp',
+            ownerName: t.owner.fullName,
+            docInNo: t.docInNo,
+            dueDateVn,
+            daysText,
+            progressPct: t.progressPct,
+            hasBlocker: t.hasBlocker,
+            blockerNote: t.blockerNote,
+          },
         });
       }
 
