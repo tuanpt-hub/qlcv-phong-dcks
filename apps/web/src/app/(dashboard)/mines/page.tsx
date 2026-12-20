@@ -10,6 +10,7 @@ import {
 } from '@qlcv/shared';
 import { API_BASE, apiFetch, downloadBinaryFile, getStoredToken, StaffMember } from '@/lib/api';
 import { LoadingState } from '@/components/LoadingState';
+import { ComboboxOption, SearchableCombobox } from '@/components/SearchableCombobox';
 import {
   IconAlert,
   IconCheck,
@@ -114,6 +115,7 @@ interface MinesResponse {
     communes: FacetCount[];
     grantMethods: FacetCount[];
     statuses: FacetCount[];
+    locationPairs?: Array<{ commune: string; oldDistrict: string }>;
   };
   mineralTypeCatalog: MineralTypeItem[];
   mineGroups: string[];
@@ -712,6 +714,51 @@ export default function MinesPage() {
     for (const g of data?.mineGroups ?? []) s.add(g);
     return [...s];
   }, [data?.mineGroups]);
+
+  const communeToDistrictMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of data?.facets.locationPairs ?? []) {
+      if (!map.has(p.commune.toLowerCase())) {
+        map.set(p.commune.toLowerCase(), p.oldDistrict);
+      }
+    }
+    return map;
+  }, [data?.facets.locationPairs]);
+
+  const mineralTypeComboboxOptions = useMemo<ComboboxOption[]>(() => {
+    return activeCatalogTypes.map((t) => ({
+      value: t.name,
+      subLabel: t.groupName,
+      badge: `${t.mineCount} mỏ`,
+    }));
+  }, [activeCatalogTypes]);
+
+  const oldDistrictComboboxOptions = useMemo<ComboboxOption[]>(() => {
+    return (data?.facets.oldDistricts ?? []).map((d) => ({
+      value: d.value,
+      badge: `${d.count} mỏ`,
+    }));
+  }, [data?.facets.oldDistricts]);
+
+  const communeComboboxOptions = useMemo<ComboboxOption[]>(() => {
+    const selectedDistrict = form.oldDistrict.trim().toLowerCase();
+    const list = (data?.facets.communes ?? []).map((c) => {
+      const dist = communeToDistrictMap.get(c.value.toLowerCase());
+      const matchesSelected = Boolean(
+        selectedDistrict && dist && dist.toLowerCase() === selectedDistrict,
+      );
+      return {
+        value: c.value,
+        subLabel: dist,
+        badge: `${c.count} mỏ`,
+        _priority: matchesSelected ? 0 : 1,
+      };
+    });
+    list.sort(
+      (a, b) => a._priority - b._priority || a.value.localeCompare(b.value, 'vi'),
+    );
+    return list.map(({ value, subLabel, badge }) => ({ value, subLabel, badge }));
+  }, [data?.facets.communes, communeToDistrictMap, form.oldDistrict]);
 
   return (
     <div className="space-y-4 w-full">
@@ -2151,23 +2198,20 @@ export default function MinesPage() {
 
                   <div>
                     <label className="block text-xs font-semibold mb-1">Loại khoáng sản *</label>
-                    <input
-                      list="mineral-type-options"
+                    <SearchableCombobox
                       required
                       value={form.mineralType}
-                      onChange={(e) => setForm({ ...form, mineralType: e.target.value })}
-                      placeholder="Chọn từ danh mục hoặc nhập mới"
-                      className="w-full px-3 py-2 rounded-xl border text-sm"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
+                      onChange={(val, opt) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          mineralType: val,
+                          mineGroup: opt?.subLabel ? opt.subLabel : prev.mineGroup,
+                        }))
+                      }
+                      options={mineralTypeComboboxOptions}
+                      placeholder="Bấm để chọn hoặc gõ tìm loại khoáng sản..."
+                      emptyText="Không tìm thấy loại khoáng sản — bạn vẫn có thể nhập mới"
                     />
-                    <datalist id="mineral-type-options">
-                      {activeCatalogTypes.map((t) => (
-                        <option key={t.id} value={t.name} />
-                      ))}
-                    </datalist>
                   </div>
 
                   <div className="sm:col-span-3">
@@ -2211,38 +2255,34 @@ export default function MinesPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold mb-1">Địa chỉ theo xã (mới) *</label>
-                    <input
-                      type="text"
+                    <SearchableCombobox
                       required
                       value={form.commune}
-                      onChange={(e) => setForm({ ...form, commune: e.target.value })}
-                      placeholder="VD: Xã Tống Sơn"
-                      className="w-full px-3 py-2 rounded-xl border text-sm"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
+                      onChange={(val, opt) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          commune: val,
+                          oldDistrict:
+                            !prev.oldDistrict.trim() && opt?.subLabel
+                              ? opt.subLabel
+                              : prev.oldDistrict,
+                        }))
+                      }
+                      options={communeComboboxOptions}
+                      placeholder="Bấm để chọn hoặc gõ tìm xã/phường..."
+                      emptyText="Không tìm thấy xã/phường trong danh sách"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold mb-1">Huyện, thị xã cũ</label>
-                    <input
-                      list="old-district-datalist"
+                    <SearchableCombobox
                       value={form.oldDistrict}
-                      onChange={(e) => setForm({ ...form, oldDistrict: e.target.value })}
-                      placeholder="VD: Huyện Hà Trung"
-                      className="w-full px-3 py-2 rounded-xl border text-sm"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
+                      onChange={(val) => setForm((prev) => ({ ...prev, oldDistrict: val }))}
+                      options={oldDistrictComboboxOptions}
+                      placeholder="Bấm để chọn hoặc gõ tìm huyện, thị xã cũ..."
+                      emptyText="Không tìm thấy huyện/thị xã trong danh sách"
                     />
-                    <datalist id="old-district-datalist">
-                      {(data?.facets.oldDistricts ?? []).map((d) => (
-                        <option key={d.value} value={d.value} />
-                      ))}
-                    </datalist>
                   </div>
 
                   <div>

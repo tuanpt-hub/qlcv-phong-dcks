@@ -544,7 +544,17 @@ export class MinesService {
 
     const allEnriched = mines.map((m) => this.enrichMine(m));
 
-    // Facets computed over ALL active mines so filter dropdowns always stay rich
+    // Facets computed over ALL active mines so filter & form comboboxes always stay rich
+    const pairMap = new Map<string, { commune: string; oldDistrict: string }>();
+    for (const m of allEnriched) {
+      const c = m.commune?.trim();
+      const d = m.oldDistrict?.trim();
+      if (c && d) {
+        const key = `${c.toLowerCase()}|${d.toLowerCase()}`;
+        if (!pairMap.has(key)) pairMap.set(key, { commune: c, oldDistrict: d });
+      }
+    }
+
     const facets = {
       mineGroups: this.buildFacetCounts(allEnriched.map((m) => m.mineGroup)),
       mineralTypes: this.buildFacetCounts(allEnriched.map((m) => m.mineralType)),
@@ -552,6 +562,7 @@ export class MinesService {
       communes: this.buildFacetCounts(allEnriched.map((m) => m.commune)),
       grantMethods: this.buildFacetCounts(allEnriched.map((m) => m.grantMethod)),
       statuses: this.buildFacetCounts(allEnriched.map((m) => m.status)),
+      locationPairs: [...pairMap.values()],
     };
 
     const filtered = this.applyFilters(allEnriched, filters);
