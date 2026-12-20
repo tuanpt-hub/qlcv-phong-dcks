@@ -13,6 +13,6 @@ echo "==> 2/3 Pushing 15-table QLCV schema to Supabase PostgreSQL..."
 pnpm --filter @qlcv/api prisma:push
 
 echo "==> 3/3 Seeding 13 Quy chế staff, 6 teams, 6 TTHC procedures, holidays, sample tasks & mines..."
-pnpm --filter @qlcv/api prisma:seed
+DATABASE_URL="$DIRECT_URL" pnpm --filter @qlcv/api prisma:seed
 
 echo "SUCCESS: Supabase database is initialized and ready for Vercel Go-Live!"
