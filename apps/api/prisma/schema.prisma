@@ -88,6 +88,7 @@ model User {
   fullName         String    @map("full_name") @db.VarChar(150)
   email            String    @unique @db.VarChar(180)
   phoneZalo        String?   @map("phone_zalo") @db.VarChar(20)
+  avatarUrl        String?   @map("avatar_url")
   zaloVerified     Boolean   @default(false) @map("zalo_verified")
   systemRole       SystemRole @map("system_role")
   officialTitle    String    @map("official_title") @db.VarChar(60)

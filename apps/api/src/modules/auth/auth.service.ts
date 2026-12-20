@@ -179,6 +179,8 @@ export class AuthService {
         username: user.username,
         fullName: user.fullName,
         email: user.email,
+        phoneZalo: user.phoneZalo,
+        avatarUrl: user.avatarUrl,
         officialTitle: user.officialTitle,
         areaSummary: user.areaSummary,
         themePref: user.themePref,
@@ -296,6 +298,74 @@ export class AuthService {
       select: { id: true, themePref: true, notifPrefs: true },
     });
     return updated;
+  }
+
+  async updateProfile(
+    actor: AuthenticatedUser,
+    body: { avatarUrl?: string | null; phoneZalo?: string | null },
+    ipAddress?: string,
+  ) {
+    const data: { avatarUrl?: string | null; phoneZalo?: string | null } = {};
+
+    if (body.avatarUrl !== undefined) {
+      if (body.avatarUrl === null || body.avatarUrl === '') {
+        data.avatarUrl = null;
+      } else if (typeof body.avatarUrl === 'string') {
+        const val = body.avatarUrl.trim();
+        const isValidDataUri = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(val);
+        const isValidHttpUrl = /^https?:\/\/.{4,1000}$/i.test(val);
+        if (!isValidDataUri && !isValidHttpUrl) {
+          throw new BadRequestException(
+            'Định dạng ảnh đại diện không hợp lệ. Vui lòng chọn tệp PNG, JPG, WEBP hoặc GIF.',
+          );
+        }
+        if (val.length > 450_000) {
+          throw new BadRequestException(
+            'Ảnh đại diện quá lớn (tối đa ~300KB sau nén). Vui lòng chọn ảnh nhỏ hơn.',
+          );
+        }
+        data.avatarUrl = val;
+      } else {
+        throw new BadRequestException('Giá trị ảnh đại diện không hợp lệ.');
+      }
+    }
+
+    if (body.phoneZalo !== undefined) {
+      const phone = (body.phoneZalo ?? '').trim();
+      if (phone.length > 20) {
+        throw new BadRequestException('Số điện thoại Zalo tối đa 20 ký tự.');
+      }
+      data.phoneZalo = phone || null;
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: actor.id },
+      data,
+      select: { id: true, avatarUrl: true, phoneZalo: true },
+    });
+
+    await this.auditService.log({
+      actorId: actor.id,
+      actorRole: actor.effectiveRole,
+      action: 'auth.update_profile',
+      resourceType: 'user',
+      resourceId: actor.id,
+      outcome: 'ALLOWED',
+      reason:
+        body.avatarUrl !== undefined
+          ? body.avatarUrl
+            ? 'Người dùng tự cập nhật ảnh đại diện'
+            : 'Người dùng xóa ảnh đại diện'
+          : 'Người dùng cập nhật thông tin liên hệ cá nhân',
+      ipAddress,
+    });
+
+    return {
+      success: true,
+      avatarUrl: updated.avatarUrl,
+      phoneZalo: updated.phoneZalo,
+      message: 'Đã cập nhật hồ sơ cá nhân.',
+    };
   }
 
   async getDemoAccounts() {

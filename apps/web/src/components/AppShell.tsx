@@ -7,6 +7,7 @@ import { canDo } from '@qlcv/shared';
 import { apiFetch } from '@/lib/api';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
+import { AccountProfileModal, UserAvatar } from './AccountProfileModal';
 import {
   IconBarChart,
   IconBell,
@@ -50,12 +51,13 @@ interface NavItem {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, loading, logout } = useAuth();
+  const { user, loading, logout, refreshUser } = useAuth();
   const { theme, setTheme, toggleTheme } = useTheme();
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
   // PRD Section 5: Tablet (768-1199px) defaults to Icon-Rail to maximize horizontal data space
@@ -108,6 +110,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  const roleLabel = ROLE_LABELS[user.effectiveRole] ?? user.officialTitle;
   const canAudit = canDo(user, 'admin_system').allowed;
   const canImportEoffice = canDo(user, 'import_eoffice').allowed;
   const canSeeDelegations =
@@ -190,16 +193,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className="w-9 h-9 rounded-xl shrink-0 flex items-center justify-center font-bold text-xs"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
+            <img
+              src="/logo.png"
+              alt="Logo QLCV Phòng Địa chất và Khoáng sản"
               title="QLCV Phòng Địa chất và Khoáng sản"
-            >
-              ĐC
-            </div>
+              className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-sm"
+            />
             {!collapsed && (
               <div className="min-w-0">
                 <div className="font-bold text-sm truncate">QLCV Phòng ĐCKS</div>
@@ -304,25 +303,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          {/* Authenticated User Footer */}
+          {/* Authenticated User Footer — Click avatar/name to open Account Profile (Avatar + Password) */}
           <div
-            className={`flex items-center gap-2.5 ${
-              collapsed ? 'justify-center' : 'justify-between'
+            className={`flex items-center gap-2 ${
+              collapsed ? 'flex-col justify-center' : 'justify-between'
             }`}
           >
-            {!collapsed && (
-              <div className="min-w-0">
-                <div className="text-sm font-semibold truncate" title={user.fullName}>
-                  {user.fullName}
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              title="Tài khoản cá nhân (Đổi ảnh đại diện & mật khẩu)"
+              className={`flex items-center gap-2.5 min-w-0 text-left rounded-xl p-1 -m-1 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer transition-colors ${
+                collapsed ? 'justify-center' : 'flex-1'
+              }`}
+            >
+              <UserAvatar user={user} size="sm" />
+              {!collapsed && (
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold truncate" title={user.fullName}>
+                    {user.fullName}
+                  </div>
+                  <div
+                    className="text-xs truncate"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {roleLabel}
+                  </div>
                 </div>
-                <div
-                  className="text-xs truncate"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {ROLE_LABELS[user.effectiveRole] ?? user.officialTitle}
-                </div>
-              </div>
-            )}
+              )}
+            </button>
             <button
               type="button"
               onClick={logout}
@@ -339,7 +348,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      {/* Mobile Full Slide-Over Navigation Drawer (< 768px) */}
+      {/* Mobile Full Slide-Over Navigation Drawer (< 768px) — opened via single bottom Menu button */}
       {mobileMenuOpen && (
         <div
           className="md:hidden fixed inset-0 z-50 flex"
@@ -367,15 +376,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <div
-                  className="w-9 h-9 rounded-xl shrink-0 flex items-center justify-center font-bold text-xs"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                  }}
-                >
-                  ĐC
-                </div>
+                <img
+                  src="/logo.png"
+                  alt="Logo QLCV Phòng Địa chất và Khoáng sản"
+                  className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-sm"
+                />
                 <div className="min-w-0">
                   <div className="font-bold text-sm leading-tight">QLCV Phòng ĐCKS</div>
                   <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -397,24 +402,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            {/* User Profile Card inside Drawer */}
-            <div
-              className="mx-3 mt-3 p-3 rounded-xl border shrink-0"
+            {/* User Profile Card inside Drawer — Tap to change avatar / password */}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setProfileModalOpen(true);
+              }}
+              className="mx-3 mt-3 p-3 rounded-xl border shrink-0 flex items-center gap-3 text-left cursor-pointer hover:opacity-90"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-subtle)',
               }}
             >
-              <div className="text-sm font-bold leading-snug">{user.fullName}</div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--accent)' }}>
-                {ROLE_LABELS[user.effectiveRole] ?? user.officialTitle}
-              </div>
-              {user.areaSummary && (
-                <div className="text-xs mt-1 leading-snug" style={{ color: 'var(--text-muted)' }}>
-                  Địa bàn: {user.areaSummary}
+              <UserAvatar user={user} size="md" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-bold leading-snug truncate">{user.fullName}</div>
+                <div className="text-xs mt-0.5 truncate" style={{ color: 'var(--accent)' }}>
+                  {roleLabel}
                 </div>
-              )}
-            </div>
+                <div className="text-[11px] mt-1 font-medium underline" style={{ color: 'var(--text-muted)' }}>
+                  Đổi ảnh đại diện &amp; mật khẩu →
+                </div>
+              </div>
+            </button>
 
             {/* Full Navigation Links grouped cleanly (zero text truncation) */}
             <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
@@ -527,7 +538,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
 
-        {/* Topbar */}
+        {/* Topbar — Single clean logo on mobile (no duplicate top hamburger menu!) */}
         <header
           className="h-14 sm:h-16 px-3 sm:px-6 border-b flex items-center justify-between gap-2.5 sticky top-0 z-20"
           style={{
@@ -535,22 +546,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            {/* Mobile Hamburger Menu Button */}
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Mở menu danh mục chức năng"
-              className="md:hidden p-2 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <IconMenu size={20} />
-            </button>
-
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/logo.png"
+              alt="Logo QLCV Phòng ĐCKS"
+              className="md:hidden w-8 h-8 rounded-lg object-cover shrink-0 shadow-sm"
+            />
             <div className="min-w-0">
               <div className="text-sm sm:text-base font-bold truncate">
                 Phòng Địa chất và Khoáng sản
@@ -559,7 +560,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className="text-xs truncate"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {user.fullName} · {ROLE_LABELS[user.effectiveRole] ?? user.officialTitle}
+                {user.fullName} · {roleLabel}
                 <span className="hidden sm:inline">
                   {user.areaSummary ? ` · ${user.areaSummary}` : ''}
                 </span>
@@ -596,13 +597,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
             </button>
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              title="Tài khoản cá nhân (Đổi ảnh đại diện & mật khẩu)"
+              className="rounded-full p-0.5 border cursor-pointer hover:opacity-90 transition-opacity"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <UserAvatar user={user} size="sm" />
+            </button>
           </div>
         </header>
 
         <main className="flex-1 w-full p-4 sm:p-6">{children}</main>
       </div>
 
-      {/* Mobile Bottom Nav (< 768px) — 4 crystal-clear primary tabs + Full Menu button */}
+      {/* Mobile Bottom Nav (< 768px) — 4 crystal-clear primary tabs + single Menu button */}
       <nav
         aria-label="Điều hướng nhanh trên di động"
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t grid grid-cols-5 px-1 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
@@ -654,6 +664,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </span>
         </button>
       </nav>
+
+      {/* Self-service Account Profile Modal (Avatar & Change Password) */}
+      {profileModalOpen && (
+        <AccountProfileModal
+          user={user}
+          roleLabel={roleLabel}
+          onClose={() => setProfileModalOpen(false)}
+          onUpdated={refreshUser}
+        />
+      )}
     </div>
   );
 }

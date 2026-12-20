@@ -127,6 +127,41 @@ describe('Admin User Management & Granular Permissions E2E Suite', () => {
       .send({ rows: [{ T: 'Nhiệm vụ thử' }], mapping: { titleCol: 'T' } });
     expect(eofficeNowBlocked.status).toBe(403);
 
+    // Self-service profile: user updates own avatar, validates invalid format 400, and self-changes password
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    await request(app.getHttpServer())
+      .patch('/api/auth/profile')
+      .set('Authorization', `Bearer ${newUser.token}`)
+      .send({ avatarUrl: 'javascript:alert(1)' })
+      .expect(400);
+
+    const profRes = await request(app.getHttpServer())
+      .patch('/api/auth/profile')
+      .set('Authorization', `Bearer ${newUser.token}`)
+      .send({ avatarUrl: tinyPng, phoneZalo: '0912345678' })
+      .expect(200);
+    expect(profRes.body.avatarUrl).toBe(tinyPng);
+
+    const meWithAvatar = await request(app.getHttpServer())
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${newUser.token}`)
+      .expect(200);
+    expect(meWithAvatar.body.avatarUrl).toBe(tinyPng);
+    expect(meWithAvatar.body.phoneZalo).toBe('0912345678');
+
+    await request(app.getHttpServer())
+      .post('/api/auth/change-password')
+      .set('Authorization', `Bearer ${newUser.token}`)
+      .send({ currentPassword: 'WrongPassword@1', newPassword: 'SelfNew@2026' })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/auth/change-password')
+      .set('Authorization', `Bearer ${newUser.token}`)
+      .send({ currentPassword: 'NewUser@2026', newPassword: 'SelfNew@2026' })
+      .expect(201);
+    await loginAs(uname, 'SelfNew@2026');
+
     // TP resets password
     await request(app.getHttpServer())
       .post(`/api/users/${newUserId}/reset-password`)

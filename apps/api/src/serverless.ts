@@ -36,6 +36,8 @@ async function bootstrapServerless(): Promise<Express> {
 
   bootstrapPromise = (async () => {
     const server = express();
+    server.use(express.json({ limit: '2mb' }));
+    server.use(express.urlencoded({ extended: true, limit: '2mb' }));
     server.get('/', (_req: Request, res: Response) => {
       res.json({
         service: 'qlcv-phong-dcks-api',

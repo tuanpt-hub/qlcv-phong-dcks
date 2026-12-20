@@ -36,7 +36,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<ApiUser | null>(null);
   const [loading, setLoading] = useState(true);
   const router = useRouter();
-  const { setTheme } = useTheme();
+  const { applyThemeLocally } = useTheme();
 
   const refreshUser = useCallback(async () => {
     const token = getStoredToken();
@@ -48,8 +48,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const me = await apiFetch<ApiUser>('/auth/me');
       setUser(me);
-      if (me.themePref === 'dark' || me.themePref === 'light') {
-        setTheme(me.themePref);
+      // Only adopt DB themePref if user hasn't explicitly chosen a theme in this browser yet
+      const localTheme =
+        typeof window !== 'undefined' ? window.localStorage.getItem('qlcv_theme') : null;
+      if (!localTheme && (me.themePref === 'dark' || me.themePref === 'light')) {
+        applyThemeLocally(me.themePref);
       }
     } catch {
       setStoredToken(null);
@@ -57,7 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [setTheme]);
+  }, [applyThemeLocally]);
 
   useEffect(() => {
     refreshUser();
@@ -74,7 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStoredToken(res.accessToken);
     setUser(res.user);
     if (res.user.themePref === 'dark' || res.user.themePref === 'light') {
-      setTheme(res.user.themePref);
+      applyThemeLocally(res.user.themePref);
     }
     router.push('/');
   };

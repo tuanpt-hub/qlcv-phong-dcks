@@ -63,15 +63,11 @@ export default function LoginPage() {
           <div>
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-3">
-                <div
-                  className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                  }}
-                >
-                  ĐC
-                </div>
+                <img
+                  src="/logo.png"
+                  alt="Logo QLCV Phòng Địa chất và Khoáng sản"
+                  className="w-11 h-11 rounded-xl object-cover shrink-0 shadow-sm"
+                />
                 <div>
                   <h1 className="text-base font-bold leading-tight">
                     QLCV Phòng ĐCKS

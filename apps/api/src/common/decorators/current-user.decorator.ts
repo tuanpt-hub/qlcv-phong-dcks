@@ -5,6 +5,8 @@ export interface AuthenticatedUser extends ActorContext {
   username: string;
   fullName: string;
   email: string;
+  phoneZalo: string | null;
+  avatarUrl: string | null;
   officialTitle: string;
   areaSummary: string | null;
   themePref: string;

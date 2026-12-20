@@ -1,10 +1,13 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  color-scheme: light;
   --bg-app: #F4F7FE;
   --bg-surface: #FFFFFF;
   --bg-sidebar: #FFFFFF;
   --bg-subtle: #F8FAFC;
+  --bg-canvas: #F8FAFC;
   --border-subtle: #E2E8F0;
   --text-primary: #0F172A;
   --text-secondary: #475569;
@@ -16,10 +19,12 @@
 }
 
 .dark {
+  color-scheme: dark;
   --bg-app: #0B0E11;
   --bg-surface: #161B22;
   --bg-sidebar: #11151A;
   --bg-subtle: #1C232D;
+  --bg-canvas: #1C232D;
   --border-subtle: #232C37;
   --text-primary: #F1F5F9;
   --text-secondary: #CBD5E1;
@@ -43,6 +48,7 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
 /* PRD Section 5: Prevent iOS auto-zoom on mobile inputs (minimum 16px on small screens) */

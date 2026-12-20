@@ -97,6 +97,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       username: user.username,
       fullName: user.fullName,
       email: user.email,
+      phoneZalo: user.phoneZalo,
+      avatarUrl: user.avatarUrl,
       officialTitle: user.officialTitle,
       areaSummary: user.areaSummary,
       themePref: user.themePref,

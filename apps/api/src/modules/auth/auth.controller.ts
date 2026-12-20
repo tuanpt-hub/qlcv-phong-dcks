@@ -74,4 +74,15 @@ export class AuthController {
   ) {
     return this.authService.updatePreferences(user, body);
   }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Patch('profile')
+  async updateProfile(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: { avatarUrl?: string | null; phoneZalo?: string | null },
+    @Req() req: Request,
+  ) {
+    return this.authService.updateProfile(user, body ?? {}, req.ip);
+  }
 }
