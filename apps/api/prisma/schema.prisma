@@ -275,23 +275,52 @@ model TaskLog {
   @@map("task_logs")
 }
 
+model MineralType {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique @db.VarChar(80)
+  name        String   @unique @db.VarChar(180)
+  groupName   String   @map("group_name") @db.VarChar(80)
+  unit        String   @default("m3") @db.VarChar(40)
+  color       String?  @db.VarChar(30)
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  description String?  @db.VarChar(300)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([groupName, isActive])
+  @@map("mineral_types")
+}
+
 model Mine {
   id               String    @id @default(uuid()) @db.Uuid
-  name             String    @db.VarChar(255)
-  mineralType      String    @map("mineral_type") @db.VarChar(120)
-  commune          String    @db.VarChar(200)
+  recordType       String    @default("GIAY_PHEP") @map("record_type") @db.VarChar(40)
+  mineGroup        String    @default("Đất san lấp") @map("mine_group") @db.VarChar(80)
+  name             String    @db.VarChar(500)
+  mineralType      String    @map("mineral_type") @db.VarChar(180)
+  commune          String    @db.VarChar(255)
+  oldDistrict      String?   @map("old_district") @db.VarChar(150)
+  areaM2           Float?    @map("area_m2")
   areaHa           Float?    @map("area_ha")
   coordsVn2000     String?   @map("coords_vn2000")
-  companyName      String?   @map("company_name") @db.VarChar(255)
-  licenseNo        String?   @map("license_no") @db.VarChar(120)
+  companyName      String?   @map("company_name") @db.VarChar(400)
+  licenseNo        String?   @map("license_no")
   issuer           String?   @db.VarChar(150)
   issueDate        DateTime? @map("issue_date")
+  licenseDuration  String?   @map("license_duration") @db.VarChar(150)
   expiryDate       DateTime? @map("expiry_date")
-  reserveTotal     String?   @map("reserve_total") @db.VarChar(120)
-  reserveRemaining String?   @map("reserve_remaining") @db.VarChar(120)
-  capacityYear     String?   @map("capacity_year") @db.VarChar(120)
+  expiryDateText   String?   @map("expiry_date_text") @db.VarChar(120)
+  reserveTotal     String?   @map("reserve_total") @db.VarChar(255)
+  reserveTotalNum  Float?    @map("reserve_total_num")
+  reserveRemaining String?   @map("reserve_remaining") @db.VarChar(255)
+  capacityYear     String?   @map("capacity_year") @db.VarChar(255)
+  capacityYearNum  Float?    @map("capacity_year_num")
+  capacity2027     String?   @map("capacity_2027") @db.VarChar(150)
+  capacity2027Num  Float?    @map("capacity_2027_num")
   grantMethod      String?   @map("grant_method") @db.VarChar(120)
   status           String    @default("DANG_HOAT_DONG") @db.VarChar(60)
+  statusDetail     String?   @map("status_detail") @db.VarChar(400)
+  notes            String?
   ownerId          String?   @map("owner_id") @db.Uuid
   updatedById      String?   @map("updated_by") @db.Uuid
   updatedAt        DateTime  @updatedAt @map("updated_at")
@@ -302,6 +331,11 @@ model Mine {
   updatedBy User?  @relation("MineUpdater", fields: [updatedById], references: [id])
   tasks     Task[]
 
+  @@index([isDeleted, mineGroup])
+  @@index([isDeleted, mineralType])
+  @@index([isDeleted, oldDistrict])
+  @@index([isDeleted, status])
+  @@index([isDeleted, grantMethod])
   @@map("mines")
 }
 

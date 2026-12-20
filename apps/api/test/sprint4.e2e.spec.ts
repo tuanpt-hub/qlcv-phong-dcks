@@ -226,4 +226,109 @@ describe('Sprint 4 Integration & RBAC Suite (M09 Mines DB & Reports, M10 Notific
       .expect(200);
     expect(afterRead.body.unreadCount).toBe(0);
   });
+
+  it('M09 Mines Upgrade: manages MineralType catalog (add/edit/sync/delete) and supports multi-dimensional filtering (group, oldDistrict, grantMethod 66.4)', async () => {
+    const tp = await loginAs('nvthanh');
+    const cvAnh = await loginAs('dxanh');
+    const lds = await loginAs('lanhdaoso');
+
+    // LDS blocked from creating mineral type
+    await request(app.getHttpServer())
+      .post('/api/mines/mineral-types')
+      .set('Authorization', `Bearer ${lds.token}`)
+      .send({ name: 'Quặng thử nghiệm LĐS', groupName: 'Khoáng sản khác' })
+      .expect(403);
+
+    // TP adds new mineral type
+    const createdType = await request(app.getHttpServer())
+      .post('/api/mines/mineral-types')
+      .set('Authorization', `Bearer ${tp.token}`)
+      .send({
+        name: 'Đá thạch anh kiểm thử E2E',
+        groupName: 'Khoáng sản khác',
+        unit: 'tấn',
+        color: 'purple',
+      })
+      .expect(201);
+    const typeId = createdType.body.id;
+
+    // Duplicate name rejected 409
+    await request(app.getHttpServer())
+      .post('/api/mines/mineral-types')
+      .set('Authorization', `Bearer ${tp.token}`)
+      .send({ name: 'Đá thạch anh kiểm thử E2E', groupName: 'Khoáng sản khác' })
+      .expect(409);
+
+    // Create mine using this type & restructured fields (oldDistrict, areaM2, capacity2027, grantMethod)
+    const mineRes = await request(app.getHttpServer())
+      .post('/api/mines')
+      .set('Authorization', `Bearer ${tp.token}`)
+      .send({
+        mineGroup: 'Khoáng sản khác',
+        name: 'Mỏ thạch anh thử nghiệm',
+        mineralType: 'Đá thạch anh kiểm thử E2E',
+        companyName: 'Công ty TNHH Thử Nghiệm E2E',
+        commune: 'Xã Cẩm Vân',
+        oldDistrict: 'Huyện Cẩm Thủy',
+        areaM2: 50000,
+        reserveTotal: '120.000 tấn',
+        capacityYear: '20.000 tấn/năm',
+        capacity2027: '25.000 tấn',
+        licenseDuration: '10 năm',
+        grantMethod: '66.4',
+        status: 'CHUA_HOAT_DONG',
+        statusDetail: 'Chưa thuê đất',
+      })
+      .expect(201);
+    createdMineIds.push(mineRes.body.id);
+    expect(mineRes.body.areaHa).toBe(5);
+    expect(mineRes.body.oldDistrict).toBe('Huyện Cẩm Thủy');
+
+    // Rename mineral type -> auto-syncs linked mine
+    const renamed = await request(app.getHttpServer())
+      .patch(`/api/mines/mineral-types/${typeId}`)
+      .set('Authorization', `Bearer ${tp.token}`)
+      .send({ name: 'Đá thạch anh E2E (đã đổi tên)', syncMines: true })
+      .expect(200);
+    expect(renamed.body.syncedCount).toBe(1);
+
+    // Multi-filter query: mineGroup + oldDistrict + grantMethod + status
+    const filtered = await request(app.getHttpServer())
+      .get('/api/mines')
+      .query({
+        mineGroup: 'Khoáng sản khác',
+        oldDistrict: 'Huyện Cẩm Thủy',
+        grantMethod: '66.4',
+        status: 'CHUA_HOAT_DONG',
+      })
+      .set('Authorization', `Bearer ${tp.token}`)
+      .expect(200);
+    expect(filtered.body.items.some((m: any) => m.id === mineRes.body.id)).toBe(true);
+    expect(filtered.body.items.find((m: any) => m.id === mineRes.body.id).mineralType).toBe(
+      'Đá thạch anh E2E (đã đổi tên)',
+    );
+    expect(filtered.body.facets.oldDistricts.length).toBeGreaterThan(0);
+
+    // CV blocked from deleting mineral type
+    await request(app.getHttpServer())
+      .delete(`/api/mines/mineral-types/${typeId}`)
+      .set('Authorization', `Bearer ${cvAnh.token}`)
+      .expect(403);
+
+    // TP deletes mineral type while in use -> soft-deactivated
+    const softRes = await request(app.getHttpServer())
+      .delete(`/api/mines/mineral-types/${typeId}`)
+      .set('Authorization', `Bearer ${tp.token}`)
+      .expect(200);
+    expect(softRes.body.deactivated).toBe(true);
+
+    // Cleanup test mine first, then hard-delete unused mineral type
+    await prisma.mine.delete({ where: { id: mineRes.body.id } });
+    const hardRes = await request(app.getHttpServer())
+      .delete(`/api/mines/mineral-types/${typeId}`)
+      .set('Authorization', `Bearer ${tp.token}`)
+      .expect(200);
+    expect(hardRes.body.deleted).toBe(true);
+  });
 });
+

@@ -9,9 +9,12 @@ import {
   Query,
   Req,
   Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { toVietnamDateKey } from '@qlcv/shared';
 import {
@@ -19,7 +22,7 @@ import {
   CurrentUser,
 } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { MinesService } from './mines.service';
+import { MineFilterParams, MinesService } from './mines.service';
 
 @ApiTags('Mines Database – CSDL Mỏ khoáng sản (M09)')
 @ApiBearerAuth()
@@ -28,21 +31,90 @@ import { MinesService } from './mines.service';
 export class MinesController {
   constructor(private readonly minesService: MinesService) {}
 
+  private extractFilters(query: Record<string, string | undefined>): MineFilterParams {
+    return {
+      search: query.search,
+      mineGroup: query.mineGroup,
+      mineralType: query.mineralType,
+      recordType: query.recordType,
+      oldDistrict: query.oldDistrict,
+      commune: query.commune,
+      status: query.status,
+      grantMethod: query.grantMethod,
+      expiryFilter: query.expiryFilter,
+      expiringOnly: query.expiringOnly === 'true',
+      ownerId: query.ownerId,
+    };
+  }
+
   @Get()
   async list(
     @CurrentUser() user: AuthenticatedUser,
-    @Query('search') search?: string,
-    @Query('expiringOnly') expiringOnly?: string,
+    @Query() query: Record<string, string | undefined>,
   ) {
-    return this.minesService.list(user, search, expiringOnly === 'true');
+    return this.minesService.list(user, this.extractFilters(query));
+  }
+
+  @Get('mineral-types')
+  async listMineralTypes() {
+    return this.minesService.listMineralTypes();
+  }
+
+  @Post('mineral-types')
+  async createMineralType(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: unknown,
+    @Req() req: Request,
+  ) {
+    return this.minesService.createMineralType(user, body, req.ip);
+  }
+
+  @Patch('mineral-types/:id')
+  async updateMineralType(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Req() req: Request,
+  ) {
+    return this.minesService.updateMineralType(user, id, body, req.ip);
+  }
+
+  @Delete('mineral-types/:id')
+  async deleteMineralType(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Req() req: Request,
+  ) {
+    return this.minesService.deleteMineralType(user, id, req.ip);
+  }
+
+  @Post('import-xlsx')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file'))
+  async importExcel(
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFile() file: Express.Multer.File,
+    @Query('replaceExisting') replaceExisting?: string,
+    @Req() req?: Request,
+  ) {
+    return this.minesService.importExcelWorkbook(
+      user,
+      file,
+      replaceExisting === 'true',
+      req?.ip,
+    );
   }
 
   @Get('export.xlsx')
   async exportExcel(
     @CurrentUser() user: AuthenticatedUser,
+    @Query() query: Record<string, string | undefined>,
     @Res() res: Response,
   ) {
-    const buffer = await this.minesService.exportExcel(user);
+    const buffer = await this.minesService.exportExcel(
+      user,
+      this.extractFilters(query),
+    );
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

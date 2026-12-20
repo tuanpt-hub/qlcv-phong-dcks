@@ -268,24 +268,91 @@ export const UpdateTeamSchema = z.object({
 export type UpdateTeamInput = z.infer<typeof UpdateTeamSchema>;
 
 // ========================
-// SPRINT 4: M09 Mines Database
+// SPRINT 4 + UPGRADE: M09 Mines Database & Mineral Type Catalog
 // ========================
+export const DEFAULT_MINE_GROUPS = [
+  'Đất san lấp',
+  'Cát',
+  'Đá xây dựng',
+  'Khoáng sản khác',
+  'Thu hồi đất san lấp',
+  'Thu hồi đá',
+] as const;
+
+export const MINE_RECORD_TYPES = [
+  { value: 'GIAY_PHEP', label: 'Giấy phép khai thác' },
+  { value: 'THU_HOI', label: 'Giấy xác nhận thu hồi' },
+] as const;
+export type MineRecordType = (typeof MINE_RECORD_TYPES)[number]['value'];
+
+export const MINE_STATUS_OPTIONS = [
+  { value: 'DANG_HOAT_DONG', label: 'Đang hoạt động', tone: 'emerald' },
+  { value: 'CHUA_HOAT_DONG', label: 'Chưa hoạt động / Chưa thuê đất', tone: 'amber' },
+  { value: 'DUNG_HOAT_DONG', label: 'Dừng hoạt động', tone: 'rose' },
+  { value: 'HET_TRU_LUONG', label: 'Hết trữ lượng', tone: 'orange' },
+  { value: 'DONG_CUA_MO', label: 'Đóng cửa mỏ', tone: 'slate' },
+  { value: 'TRA_GIAY_PHEP', label: 'Trả / Thu hồi GP', tone: 'purple' },
+] as const;
+export type MineStatusCode = (typeof MINE_STATUS_OPTIONS)[number]['value'];
+
+export const MINE_GRANT_METHODS = [
+  'Đấu giá',
+  'Không đấu giá',
+  '66.4',
+  'Thu hồi dự án',
+  'Khác',
+] as const;
+
+export const CreateMineralTypeSchema = z.object({
+  name: z.string().trim().min(2, 'Nhập tên loại khoáng sản (tối thiểu 2 ký tự)').max(180),
+  groupName: z.string().trim().min(2, 'Nhập nhóm mỏ / phụ lục').max(80),
+  unit: z.string().trim().min(1).max(40).default('m3'),
+  color: z.string().trim().max(30).optional().nullable(),
+  sortOrder: z.number().int().min(0).max(9999).default(0),
+  description: z.string().trim().max(300).optional().nullable(),
+});
+export type CreateMineralTypeInput = z.infer<typeof CreateMineralTypeSchema>;
+
+export const UpdateMineralTypeSchema = z.object({
+  name: z.string().trim().min(2).max(180).optional(),
+  groupName: z.string().trim().min(2).max(80).optional(),
+  unit: z.string().trim().min(1).max(40).optional(),
+  color: z.string().trim().max(30).nullable().optional(),
+  sortOrder: z.number().int().min(0).max(9999).optional(),
+  isActive: z.boolean().optional(),
+  description: z.string().trim().max(300).nullable().optional(),
+  syncMines: z.boolean().optional(),
+});
+export type UpdateMineralTypeInput = z.infer<typeof UpdateMineralTypeSchema>;
+
 export const UpsertMineSchema = z.object({
-  name: z.string().trim().min(2, 'Nhập tên mỏ khoáng sản').max(255),
-  mineralType: z.string().trim().min(2, 'Nhập loại khoáng sản').max(120),
-  commune: z.string().trim().min(2, 'Nhập xã/phường, địa bàn').max(200),
+  recordType: z.enum(['GIAY_PHEP', 'THU_HOI']).default('GIAY_PHEP'),
+  mineGroup: z.string().trim().min(1).max(80).default('Đất san lấp'),
+  name: z.string().trim().min(2, 'Nhập tên mỏ / địa chỉ dự án').max(500),
+  mineralType: z.string().trim().min(2, 'Chọn hoặc nhập loại khoáng sản').max(180),
+  commune: z.string().trim().min(1, 'Nhập xã/phường theo địa bàn mới').max(255),
+  oldDistrict: z.string().trim().max(150).optional().nullable(),
+  areaM2: z.number().nonnegative().optional().nullable(),
   areaHa: z.number().nonnegative().optional().nullable(),
-  coordsVn2000: z.string().trim().max(500).optional().nullable(),
-  companyName: z.string().trim().max(255).optional().nullable(),
-  licenseNo: z.string().trim().max(120).optional().nullable(),
+  coordsVn2000: z.string().trim().max(1000).optional().nullable(),
+  companyName: z.string().trim().max(400).optional().nullable(),
+  licenseNo: z.string().trim().max(600).optional().nullable(),
   issuer: z.string().trim().max(150).optional().nullable(),
   issueDate: z.string().optional().nullable(),
+  licenseDuration: z.string().trim().max(150).optional().nullable(),
   expiryDate: z.string().optional().nullable(),
-  reserveTotal: z.string().trim().max(120).optional().nullable(),
-  reserveRemaining: z.string().trim().max(120).optional().nullable(),
-  capacityYear: z.string().trim().max(120).optional().nullable(),
+  expiryDateText: z.string().trim().max(120).optional().nullable(),
+  reserveTotal: z.string().trim().max(255).optional().nullable(),
+  reserveTotalNum: z.number().nonnegative().optional().nullable(),
+  reserveRemaining: z.string().trim().max(255).optional().nullable(),
+  capacityYear: z.string().trim().max(255).optional().nullable(),
+  capacityYearNum: z.number().nonnegative().optional().nullable(),
+  capacity2027: z.string().trim().max(150).optional().nullable(),
+  capacity2027Num: z.number().nonnegative().optional().nullable(),
   grantMethod: z.string().trim().max(120).optional().nullable(),
   status: z.string().trim().max(60).default('DANG_HOAT_DONG'),
+  statusDetail: z.string().trim().max(400).optional().nullable(),
+  notes: z.string().trim().max(2000).optional().nullable(),
   ownerId: z.string().uuid().optional().nullable(),
 });
 export type UpsertMineInput = z.infer<typeof UpsertMineSchema>;

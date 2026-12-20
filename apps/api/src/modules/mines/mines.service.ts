@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -8,30 +9,52 @@ import * as ExcelJS from 'exceljs';
 import {
   calendarDaysDiff,
   canDo,
+  CreateMineralTypeSchema,
+  DEFAULT_MINE_GROUPS,
+  MINE_STATUS_OPTIONS,
   toVietnamDateKey,
+  UpdateMineralTypeSchema,
   UpsertMineSchema,
 } from '@qlcv/shared';
 import { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { assertActionAllowed } from '../../common/guards/rbac.guard';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import {
+  formatVnNumber,
+  parseMinesExcelWorkbook,
+  parseNumericValue,
+  slugifyMineralCode,
+} from './mine-excel.util';
 
 const TRACKED_FIELDS = [
+  'recordType',
+  'mineGroup',
   'name',
   'mineralType',
   'commune',
+  'oldDistrict',
+  'areaM2',
   'areaHa',
   'coordsVn2000',
   'companyName',
   'licenseNo',
   'issuer',
   'issueDate',
+  'licenseDuration',
   'expiryDate',
+  'expiryDateText',
   'reserveTotal',
+  'reserveTotalNum',
   'reserveRemaining',
   'capacityYear',
+  'capacityYearNum',
+  'capacity2027',
+  'capacity2027Num',
   'grantMethod',
   'status',
+  'statusDetail',
+  'notes',
   'ownerId',
 ] as const;
 
@@ -44,6 +67,33 @@ export interface MineHistoryEntry {
   changes?: Array<{ field: string; oldVal: unknown; newVal: unknown }>;
   previousSnapshot?: Record<string, unknown>;
 }
+
+export interface MineFilterParams {
+  search?: string;
+  mineGroup?: string;
+  mineralType?: string;
+  recordType?: string;
+  oldDistrict?: string;
+  commune?: string;
+  status?: string;
+  grantMethod?: string;
+  expiryFilter?: string;
+  expiringOnly?: boolean;
+  ownerId?: string;
+}
+
+const STATUS_LABEL_MAP = new Map<string, string>(
+  MINE_STATUS_OPTIONS.map((o) => [o.value, o.label]),
+);
+
+const DEFAULT_GROUP_COLORS: Record<string, string> = {
+  'Đất san lấp': 'amber',
+  'Cát': 'sky',
+  'Đá xây dựng': 'slate',
+  'Khoáng sản khác': 'purple',
+  'Thu hồi đất san lấp': 'emerald',
+  'Thu hồi đá': 'indigo',
+};
 
 @Injectable()
 export class MinesService {
@@ -83,39 +133,460 @@ export class MinesService {
     };
   }
 
-  async list(actor: AuthenticatedUser, search?: string, expiringOnly?: boolean) {
-    const mines = await this.prisma.mine.findMany({
-      where: { isDeleted: false },
-      orderBy: [{ expiryDate: 'asc' }, { name: 'asc' }],
-      include: {
-        owner: { select: { id: true, fullName: true, officialTitle: true } },
-        updatedBy: { select: { id: true, fullName: true, officialTitle: true } },
-      },
-    });
+  private buildFacetCounts(values: Array<string | null | undefined>) {
+    const map = new Map<string, number>();
+    for (const v of values) {
+      const key = (v ?? '').trim();
+      if (!key) continue;
+      map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return [...map.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'vi'))
+      .map(([value, count]) => ({ value, count }));
+  }
 
-    let enriched = mines.map((m) => this.enrichMine(m));
-    if (search?.trim()) {
-      const q = search.trim().toLowerCase();
-      enriched = enriched.filter(
+  private applyFilters<
+    T extends {
+      name: string;
+      mineGroup: string;
+      mineralType: string;
+      recordType: string;
+      commune: string;
+      oldDistrict: string | null;
+      companyName: string | null;
+      licenseNo: string | null;
+      status: string;
+      statusDetail: string | null;
+      grantMethod: string | null;
+      notes: string | null;
+      ownerId: string | null;
+      isExpired: boolean;
+      isExpiringSoon: boolean;
+    },
+  >(items: T[], filters: MineFilterParams): T[] {
+    let result = items;
+
+    if (filters.mineGroup && filters.mineGroup !== 'ALL') {
+      result = result.filter((m) => m.mineGroup === filters.mineGroup);
+    }
+    if (filters.mineralType && filters.mineralType !== 'ALL') {
+      result = result.filter(
+        (m) => m.mineralType.toLowerCase() === filters.mineralType!.trim().toLowerCase(),
+      );
+    }
+    if (filters.recordType && filters.recordType !== 'ALL') {
+      result = result.filter((m) => m.recordType === filters.recordType);
+    }
+    if (filters.oldDistrict && filters.oldDistrict !== 'ALL') {
+      result = result.filter((m) => (m.oldDistrict ?? '') === filters.oldDistrict);
+    }
+    if (filters.commune && filters.commune !== 'ALL') {
+      result = result.filter((m) => m.commune === filters.commune);
+    }
+    if (filters.status && filters.status !== 'ALL') {
+      result = result.filter((m) => m.status === filters.status);
+    }
+    if (filters.grantMethod && filters.grantMethod !== 'ALL') {
+      result = result.filter((m) => (m.grantMethod ?? '') === filters.grantMethod);
+    }
+    if (filters.ownerId && filters.ownerId !== 'ALL') {
+      result = result.filter((m) => m.ownerId === filters.ownerId);
+    }
+
+    const exp = filters.expiringOnly ? 'EXPIRING_OR_EXPIRED' : filters.expiryFilter;
+    if (exp === 'EXPIRING_OR_EXPIRED') {
+      result = result.filter((m) => m.isExpiringSoon || m.isExpired);
+    } else if (exp === 'EXPIRING_SOON') {
+      result = result.filter((m) => m.isExpiringSoon);
+    } else if (exp === 'EXPIRED') {
+      result = result.filter((m) => m.isExpired);
+    } else if (exp === 'VALID') {
+      result = result.filter((m) => !m.isExpired && !m.isExpiringSoon);
+    }
+
+    if (filters.search?.trim()) {
+      const q = filters.search.trim().toLowerCase();
+      result = result.filter(
         (m) =>
           m.name.toLowerCase().includes(q) ||
           m.commune.toLowerCase().includes(q) ||
+          (m.oldDistrict ?? '').toLowerCase().includes(q) ||
           m.mineralType.toLowerCase().includes(q) ||
+          m.mineGroup.toLowerCase().includes(q) ||
           (m.companyName ?? '').toLowerCase().includes(q) ||
-          (m.licenseNo ?? '').toLowerCase().includes(q),
+          (m.licenseNo ?? '').toLowerCase().includes(q) ||
+          (m.statusDetail ?? '').toLowerCase().includes(q) ||
+          (m.grantMethod ?? '').toLowerCase().includes(q) ||
+          (m.notes ?? '').toLowerCase().includes(q),
       );
     }
-    if (expiringOnly) {
-      enriched = enriched.filter((m) => m.isExpiringSoon || m.isExpired);
+
+    return result;
+  }
+
+  private normalizeMineNumbers(input: {
+    areaM2?: number | null;
+    areaHa?: number | null;
+    reserveTotal?: string | null;
+    reserveTotalNum?: number | null;
+    capacityYear?: string | null;
+    capacityYearNum?: number | null;
+    capacity2027?: string | null;
+    capacity2027Num?: number | null;
+  }) {
+    let areaM2 = input.areaM2 ?? null;
+    let areaHa = input.areaHa ?? null;
+    if (areaM2 !== null && areaHa === null) {
+      areaHa = Math.round((areaM2 / 10000) * 10000) / 10000;
+    } else if (areaHa !== null && areaM2 === null) {
+      areaM2 = Math.round(areaHa * 10000 * 100) / 100;
+    }
+
+    const reserveTotalNum =
+      input.reserveTotalNum !== undefined
+        ? input.reserveTotalNum
+        : parseNumericValue(input.reserveTotal);
+    const capacityYearNum =
+      input.capacityYearNum !== undefined
+        ? input.capacityYearNum
+        : parseNumericValue(input.capacityYear);
+    const capacity2027Num =
+      input.capacity2027Num !== undefined
+        ? input.capacity2027Num
+        : parseNumericValue(input.capacity2027);
+
+    return { areaM2, areaHa, reserveTotalNum, capacityYearNum, capacity2027Num };
+  }
+
+  private async ensureMineralTypeRegistered(name: string, groupName: string) {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const existing = await this.prisma.mineralType.findUnique({
+      where: { name: cleanName },
+    });
+    if (existing) return;
+
+    const baseCode = slugifyMineralCode(cleanName) || 'MINERAL';
+    let code = baseCode;
+    let suffix = 1;
+    while (await this.prisma.mineralType.findUnique({ where: { code } })) {
+      code = `${baseCode}_${suffix++}`;
+    }
+
+    await this.prisma.mineralType.create({
+      data: {
+        code,
+        name: cleanName,
+        groupName: groupName.trim() || 'Khoáng sản khác',
+        unit: cleanName.toLowerCase().includes('quặng') ? 'tấn' : 'm3',
+        color: DEFAULT_GROUP_COLORS[groupName] ?? 'slate',
+        sortOrder: 50,
+      },
+    });
+  }
+
+  // ========================================================
+  // MINERAL TYPE CATALOG MANAGEMENT (Thêm / Sửa / Bớt loại KS)
+  // ========================================================
+  async listMineralTypes() {
+    const [types, groupedCounts] = await Promise.all([
+      this.prisma.mineralType.findMany({
+        orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }, { groupName: 'asc' }, { name: 'asc' }],
+      }),
+      this.prisma.mine.groupBy({
+        by: ['mineralType'],
+        where: { isDeleted: false },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const countMap = new Map(groupedCounts.map((g) => [g.mineralType, g._count._all]));
+    const items = types.map((t) => ({
+      ...t,
+      mineCount: countMap.get(t.name) ?? 0,
+    }));
+
+    const groupsSet = new Set<string>(DEFAULT_MINE_GROUPS);
+    for (const t of types) {
+      if (t.groupName) groupsSet.add(t.groupName);
     }
 
     return {
-      items: enriched,
-      summary: {
-        total: enriched.length,
-        expiringSoon: enriched.filter((m) => m.isExpiringSoon).length,
-        expired: enriched.filter((m) => m.isExpired).length,
+      items,
+      groups: [...groupsSet],
+    };
+  }
+
+  async createMineralType(
+    actor: AuthenticatedUser,
+    rawInput: unknown,
+    ipAddress?: string,
+  ) {
+    await assertActionAllowed({
+      actor,
+      action: 'edit_mine',
+      auditService: this.auditService,
+      resourceType: 'mineral_type',
+      ipAddress,
+    });
+
+    const parsed = CreateMineralTypeSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        parsed.error.issues[0]?.message ?? 'Thông tin loại khoáng sản không hợp lệ.',
+      );
+    }
+    const input = parsed.data;
+
+    const dup = await this.prisma.mineralType.findFirst({
+      where: { name: { equals: input.name, mode: 'insensitive' } },
+    });
+    if (dup) {
+      throw new ConflictException(`Loại khoáng sản "${input.name}" đã tồn tại trong danh mục.`);
+    }
+
+    const baseCode = slugifyMineralCode(input.name) || 'MINERAL';
+    let code = baseCode;
+    let i = 1;
+    while (await this.prisma.mineralType.findUnique({ where: { code } })) {
+      code = `${baseCode}_${i++}`;
+    }
+
+    const created = await this.prisma.mineralType.create({
+      data: {
+        code,
+        name: input.name,
+        groupName: input.groupName,
+        unit: input.unit,
+        color: input.color ?? DEFAULT_GROUP_COLORS[input.groupName] ?? 'slate',
+        sortOrder: input.sortOrder,
+        description: input.description ?? null,
       },
+    });
+
+    await this.auditService.log({
+      actorId: actor.id,
+      actorRole: actor.effectiveRole,
+      action: 'edit_mine',
+      resourceType: 'mineral_type',
+      resourceId: created.id,
+      outcome: 'ALLOWED',
+      reason: `Thêm loại khoáng sản mới: "${created.name}" (Nhóm: ${created.groupName})`,
+      ipAddress,
+    });
+
+    return { ...created, mineCount: 0 };
+  }
+
+  async updateMineralType(
+    actor: AuthenticatedUser,
+    id: string,
+    rawInput: unknown,
+    ipAddress?: string,
+  ) {
+    await assertActionAllowed({
+      actor,
+      action: 'edit_mine',
+      auditService: this.auditService,
+      resourceType: 'mineral_type',
+      resourceId: id,
+      ipAddress,
+    });
+
+    const existing = await this.prisma.mineralType.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Không tìm thấy loại khoáng sản.');
+
+    const parsed = UpdateMineralTypeSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException(
+        parsed.error.issues[0]?.message ?? 'Thông tin cập nhật loại khoáng sản không hợp lệ.',
+      );
+    }
+    const input = parsed.data;
+
+    if (input.name && input.name.toLowerCase() !== existing.name.toLowerCase()) {
+      const dup = await this.prisma.mineralType.findFirst({
+        where: { name: { equals: input.name, mode: 'insensitive' }, NOT: { id } },
+      });
+      if (dup) {
+        throw new ConflictException(`Loại khoáng sản "${input.name}" đã tồn tại.`);
+      }
+    }
+
+    const updated = await this.prisma.mineralType.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.groupName !== undefined ? { groupName: input.groupName } : {}),
+        ...(input.unit !== undefined ? { unit: input.unit } : {}),
+        ...(input.color !== undefined ? { color: input.color } : {}),
+        ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+      },
+    });
+
+    // Optional sync of existing mines if mineralType name or groupName changed
+    let syncedCount = 0;
+    if (
+      input.syncMines !== false &&
+      ((input.name && input.name !== existing.name) ||
+        (input.groupName && input.groupName !== existing.groupName))
+    ) {
+      const res = await this.prisma.mine.updateMany({
+        where: { mineralType: existing.name, isDeleted: false },
+        data: {
+          ...(input.name ? { mineralType: input.name } : {}),
+          ...(input.groupName ? { mineGroup: input.groupName } : {}),
+        },
+      });
+      syncedCount = res.count;
+    }
+
+    await this.auditService.log({
+      actorId: actor.id,
+      actorRole: actor.effectiveRole,
+      action: 'edit_mine',
+      resourceType: 'mineral_type',
+      resourceId: id,
+      outcome: 'ALLOWED',
+      reason: `Cập nhật loại khoáng sản "${existing.name}" → "${updated.name}" (đồng bộ ${syncedCount} mỏ)`,
+      ipAddress,
+    });
+
+    const mineCount = await this.prisma.mine.count({
+      where: { mineralType: updated.name, isDeleted: false },
+    });
+
+    return { ...updated, mineCount, syncedCount };
+  }
+
+  async deleteMineralType(
+    actor: AuthenticatedUser,
+    id: string,
+    ipAddress?: string,
+  ) {
+    await assertActionAllowed({
+      actor,
+      action: 'delete_mine',
+      auditService: this.auditService,
+      resourceType: 'mineral_type',
+      resourceId: id,
+      ipAddress,
+    });
+
+    const existing = await this.prisma.mineralType.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Không tìm thấy loại khoáng sản.');
+
+    const usedCount = await this.prisma.mine.count({
+      where: { mineralType: existing.name, isDeleted: false },
+    });
+
+    if (usedCount > 0) {
+      // Soft deactivate when mines are still referencing it
+      await this.prisma.mineralType.update({
+        where: { id },
+        data: { isActive: false },
+      });
+      await this.auditService.log({
+        actorId: actor.id,
+        actorRole: actor.effectiveRole,
+        action: 'delete_mine',
+        resourceType: 'mineral_type',
+        resourceId: id,
+        outcome: 'ALLOWED',
+        reason: `Ngưng sử dụng loại khoáng sản "${existing.name}" (đang gắn với ${usedCount} mỏ)`,
+        ipAddress,
+      });
+      return {
+        deleted: false,
+        deactivated: true,
+        usedCount,
+        message: `Đã ẩn loại "${existing.name}" khỏi danh sách chọn mới (đang có ${usedCount} hồ sơ mỏ sử dụng).`,
+      };
+    }
+
+    await this.prisma.mineralType.delete({ where: { id } });
+    await this.auditService.log({
+      actorId: actor.id,
+      actorRole: actor.effectiveRole,
+      action: 'delete_mine',
+      resourceType: 'mineral_type',
+      resourceId: id,
+      outcome: 'ALLOWED',
+      reason: `Xóa loại khoáng sản "${existing.name}" khỏi danh mục`,
+      ipAddress,
+    });
+
+    return {
+      deleted: true,
+      deactivated: false,
+      usedCount: 0,
+      message: `Đã xóa loại khoáng sản "${existing.name}" khỏi danh mục.`,
+    };
+  }
+
+  // ========================================================
+  // MINES LIST WITH MULTI-DIMENSIONAL FILTERS & FACETS
+  // ========================================================
+  async list(actor: AuthenticatedUser, filters: MineFilterParams = {}) {
+    const [mines, catalog] = await Promise.all([
+      this.prisma.mine.findMany({
+        where: { isDeleted: false },
+        orderBy: [{ mineGroup: 'asc' }, { oldDistrict: 'asc' }, { expiryDate: 'asc' }, { name: 'asc' }],
+        include: {
+          owner: { select: { id: true, fullName: true, officialTitle: true } },
+          updatedBy: { select: { id: true, fullName: true, officialTitle: true } },
+        },
+      }),
+      this.listMineralTypes(),
+    ]);
+
+    const allEnriched = mines.map((m) => this.enrichMine(m));
+
+    // Facets computed over ALL active mines so filter dropdowns always stay rich
+    const facets = {
+      mineGroups: this.buildFacetCounts(allEnriched.map((m) => m.mineGroup)),
+      mineralTypes: this.buildFacetCounts(allEnriched.map((m) => m.mineralType)),
+      oldDistricts: this.buildFacetCounts(allEnriched.map((m) => m.oldDistrict)),
+      communes: this.buildFacetCounts(allEnriched.map((m) => m.commune)),
+      grantMethods: this.buildFacetCounts(allEnriched.map((m) => m.grantMethod)),
+      statuses: this.buildFacetCounts(allEnriched.map((m) => m.status)),
+    };
+
+    const filtered = this.applyFilters(allEnriched, filters);
+
+    const totalAreaM2 = filtered.reduce((acc, m) => acc + (m.areaM2 ?? (m.areaHa ? m.areaHa * 10000 : 0)), 0);
+    const totalReserveM3 = filtered.reduce((acc, m) => acc + (m.reserveTotalNum ?? 0), 0);
+    const totalCapacityYear = filtered.reduce((acc, m) => acc + (m.capacityYearNum ?? 0), 0);
+    const totalCapacity2027 = filtered.reduce((acc, m) => acc + (m.capacity2027Num ?? 0), 0);
+
+    return {
+      items: filtered,
+      summary: {
+        totalAll: allEnriched.length,
+        total: filtered.length,
+        activeCount: filtered.filter((m) => m.status === 'DANG_HOAT_DONG').length,
+        notStartedCount: filtered.filter((m) => m.status === 'CHUA_HOAT_DONG').length,
+        stoppedCount: filtered.filter(
+          (m) =>
+            m.status === 'DUNG_HOAT_DONG' ||
+            m.status === 'HET_TRU_LUONG' ||
+            m.status === 'DONG_CUA_MO' ||
+            m.status === 'TRA_GIAY_PHEP',
+        ).length,
+        expiringSoon: filtered.filter((m) => m.isExpiringSoon).length,
+        expired: filtered.filter((m) => m.isExpired).length,
+        special664Count: filtered.filter((m) => m.grantMethod === '66.4').length,
+        recoveryCount: filtered.filter((m) => m.recordType === 'THU_HOI').length,
+        totalAreaM2: Math.round(totalAreaM2),
+        totalReserveM3: Math.round(totalReserveM3),
+        totalCapacityYear: Math.round(totalCapacityYear),
+        totalCapacity2027: Math.round(totalCapacity2027),
+      },
+      facets,
+      mineralTypeCatalog: catalog.items,
+      mineGroups: catalog.groups,
       permissions: {
         canEdit: canDo(actor, 'edit_mine').allowed,
         canDeleteUndo: canDo(actor, 'delete_mine').allowed,
@@ -140,6 +611,9 @@ export class MinesService {
     }
     const input = parsed.data;
     const now = new Date();
+    const nums = this.normalizeMineNumbers(input);
+
+    await this.ensureMineralTypeRegistered(input.mineralType, input.mineGroup);
 
     const initialHistory: MineHistoryEntry[] = [
       {
@@ -147,27 +621,39 @@ export class MinesService {
         actorId: actor.id,
         actorName: actor.fullName,
         action: 'CREATE',
-        summary: `Thêm mới mỏ khoáng sản "${input.name}"`,
+        summary: `Thêm mới hồ sơ mỏ "${input.name}" (${input.mineralType})`,
       },
     ];
 
     const created = await this.prisma.mine.create({
       data: {
+        recordType: input.recordType,
+        mineGroup: input.mineGroup,
         name: input.name,
         mineralType: input.mineralType,
         commune: input.commune,
-        areaHa: input.areaHa ?? null,
+        oldDistrict: input.oldDistrict ?? null,
+        areaM2: nums.areaM2,
+        areaHa: nums.areaHa,
         coordsVn2000: input.coordsVn2000 ?? null,
         companyName: input.companyName ?? null,
         licenseNo: input.licenseNo ?? null,
-        issuer: input.issuer ?? null,
+        issuer: input.issuer ?? 'UBND tỉnh Thanh Hóa',
         issueDate: input.issueDate ? new Date(input.issueDate) : null,
+        licenseDuration: input.licenseDuration ?? null,
         expiryDate: input.expiryDate ? new Date(input.expiryDate) : null,
+        expiryDateText: input.expiryDateText ?? null,
         reserveTotal: input.reserveTotal ?? null,
+        reserveTotalNum: nums.reserveTotalNum,
         reserveRemaining: input.reserveRemaining ?? null,
         capacityYear: input.capacityYear ?? null,
+        capacityYearNum: nums.capacityYearNum,
+        capacity2027: input.capacity2027 ?? null,
+        capacity2027Num: nums.capacity2027Num,
         grantMethod: input.grantMethod ?? null,
         status: input.status,
+        statusDetail: input.statusDetail ?? null,
+        notes: input.notes ?? null,
         ownerId: input.ownerId ?? actor.id,
         updatedById: actor.id,
         history: initialHistory as unknown as Prisma.InputJsonValue,
@@ -222,10 +708,12 @@ export class MinesService {
 
     const input = parsed.data;
     const nextData: Record<string, unknown> = {
+      ...(input.recordType !== undefined ? { recordType: input.recordType } : {}),
+      ...(input.mineGroup !== undefined ? { mineGroup: input.mineGroup } : {}),
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.mineralType !== undefined ? { mineralType: input.mineralType } : {}),
       ...(input.commune !== undefined ? { commune: input.commune } : {}),
-      ...(input.areaHa !== undefined ? { areaHa: input.areaHa } : {}),
+      ...(input.oldDistrict !== undefined ? { oldDistrict: input.oldDistrict } : {}),
       ...(input.coordsVn2000 !== undefined ? { coordsVn2000: input.coordsVn2000 } : {}),
       ...(input.companyName !== undefined ? { companyName: input.companyName } : {}),
       ...(input.licenseNo !== undefined ? { licenseNo: input.licenseNo } : {}),
@@ -233,18 +721,63 @@ export class MinesService {
       ...(input.issueDate !== undefined
         ? { issueDate: input.issueDate ? new Date(input.issueDate) : null }
         : {}),
+      ...(input.licenseDuration !== undefined ? { licenseDuration: input.licenseDuration } : {}),
       ...(input.expiryDate !== undefined
         ? { expiryDate: input.expiryDate ? new Date(input.expiryDate) : null }
         : {}),
-      ...(input.reserveTotal !== undefined ? { reserveTotal: input.reserveTotal } : {}),
+      ...(input.expiryDateText !== undefined ? { expiryDateText: input.expiryDateText } : {}),
+      ...(input.reserveTotal !== undefined
+        ? {
+            reserveTotal: input.reserveTotal,
+            reserveTotalNum:
+              input.reserveTotalNum !== undefined
+                ? input.reserveTotalNum
+                : parseNumericValue(input.reserveTotal),
+          }
+        : {}),
       ...(input.reserveRemaining !== undefined
         ? { reserveRemaining: input.reserveRemaining }
         : {}),
-      ...(input.capacityYear !== undefined ? { capacityYear: input.capacityYear } : {}),
+      ...(input.capacityYear !== undefined
+        ? {
+            capacityYear: input.capacityYear,
+            capacityYearNum:
+              input.capacityYearNum !== undefined
+                ? input.capacityYearNum
+                : parseNumericValue(input.capacityYear),
+          }
+        : {}),
+      ...(input.capacity2027 !== undefined
+        ? {
+            capacity2027: input.capacity2027,
+            capacity2027Num:
+              input.capacity2027Num !== undefined
+                ? input.capacity2027Num
+                : parseNumericValue(input.capacity2027),
+          }
+        : {}),
       ...(input.grantMethod !== undefined ? { grantMethod: input.grantMethod } : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.statusDetail !== undefined ? { statusDetail: input.statusDetail } : {}),
+      ...(input.notes !== undefined ? { notes: input.notes } : {}),
       ...(input.ownerId !== undefined ? { ownerId: input.ownerId } : {}),
     };
+
+    if (input.areaM2 !== undefined || input.areaHa !== undefined) {
+      const nums = this.normalizeMineNumbers({
+        areaM2: input.areaM2 ?? null,
+        areaHa: input.areaHa ?? null,
+      });
+      nextData.areaM2 = nums.areaM2;
+      nextData.areaHa = nums.areaHa;
+    }
+
+    if (input.mineralType) {
+      await this.ensureMineralTypeRegistered(
+        input.mineralType,
+        input.mineGroup ?? existing.mineGroup,
+      );
+    }
 
     const changes: Array<{ field: string; oldVal: unknown; newVal: unknown }> = [];
     const previousSnapshot: Record<string, unknown> = {};
@@ -294,6 +827,142 @@ export class MinesService {
   }
 
   /**
+   * Bulk import mines from an official multi-sheet Excel workbook (.xlsx).
+   */
+  async importExcelWorkbook(
+    actor: AuthenticatedUser,
+    file: Express.Multer.File | undefined,
+    replaceExisting = false,
+    ipAddress?: string,
+  ) {
+    await assertActionAllowed({
+      actor,
+      action: 'edit_mine',
+      auditService: this.auditService,
+      resourceType: 'mine_import',
+      ipAddress,
+    });
+
+    if (!file?.buffer) {
+      throw new BadRequestException('Vui lòng chọn tệp Excel (.xlsx) theo mẫu CSDL mỏ.');
+    }
+
+    if (replaceExisting) {
+      await assertActionAllowed({
+        actor,
+        action: 'delete_mine',
+        auditService: this.auditService,
+        resourceType: 'mine_import',
+        ipAddress,
+      });
+    }
+
+    const parsedRows = await parseMinesExcelWorkbook(file.buffer);
+    if (parsedRows.length === 0) {
+      throw new BadRequestException(
+        'Không đọc được dòng dữ liệu mỏ hợp lệ nào từ tệp Excel. Vui lòng kiểm tra đúng định dạng mẫu.',
+      );
+    }
+
+    if (replaceExisting) {
+      await this.prisma.mine.updateMany({
+        where: { isDeleted: false },
+        data: { isDeleted: true, updatedById: actor.id },
+      });
+    }
+
+    // Deduplicate against existing active mines by licenseNo + companyName + commune
+    const existing = await this.prisma.mine.findMany({
+      where: { isDeleted: false },
+      select: { licenseNo: true, companyName: true, commune: true, mineGroup: true },
+    });
+    const existingKeys = new Set(
+      existing.map((e) =>
+        `${(e.mineGroup ?? '').toLowerCase()}|${(e.licenseNo ?? '').toLowerCase()}|${(e.companyName ?? '').toLowerCase()}|${e.commune.toLowerCase()}`,
+      ),
+    );
+
+    const uniqueTypes = new Map<string, string>();
+    const toInsert: Prisma.MineCreateManyInput[] = [];
+    let skippedDuplicates = 0;
+    const nowIso = new Date().toISOString();
+
+    for (const r of parsedRows) {
+      uniqueTypes.set(r.mineralType, r.mineGroup);
+      const key = `${r.mineGroup.toLowerCase()}|${(r.licenseNo ?? '').toLowerCase()}|${(r.companyName ?? '').toLowerCase()}|${r.commune.toLowerCase()}`;
+      if (existingKeys.has(key)) {
+        skippedDuplicates++;
+        continue;
+      }
+      existingKeys.add(key);
+
+      toInsert.push({
+        recordType: r.recordType,
+        mineGroup: r.mineGroup,
+        name: r.name,
+        mineralType: r.mineralType,
+        companyName: r.companyName,
+        commune: r.commune,
+        oldDistrict: r.oldDistrict,
+        areaM2: r.areaM2,
+        areaHa: r.areaHa,
+        licenseNo: r.licenseNo,
+        issuer: r.issuer,
+        issueDate: r.issueDate,
+        licenseDuration: r.licenseDuration,
+        expiryDate: r.expiryDate,
+        expiryDateText: r.expiryDateText,
+        reserveTotal: r.reserveTotal,
+        reserveTotalNum: r.reserveTotalNum,
+        capacityYear: r.capacityYear,
+        capacityYearNum: r.capacityYearNum,
+        capacity2027: r.capacity2027,
+        capacity2027Num: r.capacity2027Num,
+        grantMethod: r.grantMethod,
+        status: r.status,
+        statusDetail: r.statusDetail,
+        notes: r.notes,
+        ownerId: actor.id,
+        updatedById: actor.id,
+        history: [
+          {
+            at: nowIso,
+            actorId: actor.id,
+            actorName: actor.fullName,
+            action: 'CREATE',
+            summary: `Nhập từ tệp Excel mẫu (${file.originalname})`,
+          },
+        ] as unknown as Prisma.InputJsonValue,
+      });
+    }
+
+    for (const [mName, mGroup] of uniqueTypes.entries()) {
+      await this.ensureMineralTypeRegistered(mName, mGroup);
+    }
+
+    if (toInsert.length > 0) {
+      await this.prisma.mine.createMany({ data: toInsert });
+    }
+
+    await this.auditService.log({
+      actorId: actor.id,
+      actorRole: actor.effectiveRole,
+      action: 'edit_mine',
+      resourceType: 'mine_import',
+      outcome: 'ALLOWED',
+      reason: `Nhập Excel CSDL mỏ (${file.originalname}): thêm mới ${toInsert.length}, bỏ qua trùng ${skippedDuplicates}`,
+      ipAddress,
+    });
+
+    return {
+      parsedCount: parsedRows.length,
+      insertedCount: toInsert.length,
+      skippedDuplicates,
+      registeredTypesCount: uniqueTypes.size,
+    };
+  }
+
+  /**
    * Undo last edit on a mine — STRICTLY TP ONLY (PRD Section 3.2).
    */
   async undoLastChange(actor: AuthenticatedUser, id: string, ipAddress?: string) {
@@ -331,21 +1000,33 @@ export class MinesService {
     const restored = await this.prisma.mine.update({
       where: { id },
       data: {
+        recordType: String(snap.recordType ?? existing.recordType),
+        mineGroup: String(snap.mineGroup ?? existing.mineGroup),
         name: String(snap.name ?? existing.name),
         mineralType: String(snap.mineralType ?? existing.mineralType),
         commune: String(snap.commune ?? existing.commune),
+        oldDistrict: (snap.oldDistrict as string | null) ?? null,
+        areaM2: typeof snap.areaM2 === 'number' ? snap.areaM2 : null,
         areaHa: typeof snap.areaHa === 'number' ? snap.areaHa : null,
         coordsVn2000: (snap.coordsVn2000 as string | null) ?? null,
         companyName: (snap.companyName as string | null) ?? null,
         licenseNo: (snap.licenseNo as string | null) ?? null,
         issuer: (snap.issuer as string | null) ?? null,
         issueDate: snap.issueDate ? new Date(`${snap.issueDate}T00:00:00Z`) : null,
+        licenseDuration: (snap.licenseDuration as string | null) ?? null,
         expiryDate: snap.expiryDate ? new Date(`${snap.expiryDate}T00:00:00Z`) : null,
+        expiryDateText: (snap.expiryDateText as string | null) ?? null,
         reserveTotal: (snap.reserveTotal as string | null) ?? null,
+        reserveTotalNum: typeof snap.reserveTotalNum === 'number' ? snap.reserveTotalNum : null,
         reserveRemaining: (snap.reserveRemaining as string | null) ?? null,
         capacityYear: (snap.capacityYear as string | null) ?? null,
+        capacityYearNum: typeof snap.capacityYearNum === 'number' ? snap.capacityYearNum : null,
+        capacity2027: (snap.capacity2027 as string | null) ?? null,
+        capacity2027Num: typeof snap.capacity2027Num === 'number' ? snap.capacity2027Num : null,
         grantMethod: (snap.grantMethod as string | null) ?? null,
         status: String(snap.status ?? existing.status),
+        statusDetail: (snap.statusDetail as string | null) ?? null,
+        notes: (snap.notes as string | null) ?? null,
         ownerId: (snap.ownerId as string | null) ?? existing.ownerId,
         updatedById: actor.id,
         history: [undoEntry, ...history].slice(0, 50) as unknown as Prisma.InputJsonValue,
@@ -418,133 +1099,142 @@ export class MinesService {
     if (!mine) throw new NotFoundException('Không tìm thấy hồ sơ mỏ.');
 
     const targetOwnerId = mine.ownerId ?? actor.id;
-    const isSelf = targetOwnerId === actor.id && actor.systemRole !== 'TP';
+    const isSelf = targetOwnerId === actor.id;
     await assertActionAllowed({
       actor,
       action: isSelf ? 'self_create_task' : 'assign_any',
-      ctx: { targetAssigneeId: targetOwnerId },
       auditService: this.auditService,
       resourceType: 'task',
-      resourceId: mine.id,
       ipAddress,
     });
 
-    const now = new Date();
-    const dueDate = new Date(now.getTime() + 14 * 86_400_000);
+    const lastTask = await this.prisma.task.findFirst({
+      orderBy: { createdAt: 'desc' },
+      select: { code: true },
+    });
+    const lastNum = lastTask?.code ? Number(lastTask.code.replace(/\D/g, '')) || 0 : 0;
+    const nextCode = `NV-${String(lastNum + 1).padStart(4, '0')}`;
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const seqResult = await tx.$queryRaw<Array<{ next_seq: bigint }>>`
-        SELECT nextval(pg_get_serial_sequence('tasks', 'seq_no')) AS next_seq
-      `;
-      const seqNo = Number(seqResult[0].next_seq);
-      const code = `NV-${String(seqNo).padStart(4, '0')}`;
+    const due = new Date();
+    due.setUTCDate(due.getUTCDate() + 14);
 
-      const task = await tx.task.create({
+    const task = await this.prisma.$transaction(async (tx) => {
+      const t = await tx.task.create({
         data: {
-          seqNo,
-          code,
-          title: `Rà soát giấy phép sắp hết hạn (${mine.licenseNo ?? 'GP KTKS'}) — ${mine.name}`,
-          type: 'KIEM_TRA',
-          source: isSelf ? 'SELF' : 'TP_ASSIGN',
+          code: nextCode,
+          title: `Rà soát hồ sơ gia hạn/đóng cửa mỏ: ${mine.companyName || mine.name}`,
+          type: 'TTHC',
+          orgName: mine.companyName ?? mine.name,
           priority: 'HIGH',
-          mineId: mine.id,
-          orgName: mine.companyName,
+          status: 'IN_PROGRESS',
+          progressPct: 0,
+          dueDate: due,
           ownerId: targetOwnerId,
           createdById: actor.id,
-          startDate: now,
-          dueDate,
-          status: 'NOT_STARTED',
+          mineId: mine.id,
           checklist: [
-            { id: '1', text: 'Kiểm tra trữ lượng còn lại & nghĩa vụ tài chính của doanh nghiệp', done: false },
-            { id: '2', text: 'Thông báo hướng dẫn gia hạn hoặc lập đề án đóng cửa mỏ trên eOffice', done: false },
-          ],
+            { id: '1', text: 'Kiểm tra hiện trạng khai thác và nghĩa vụ tài chính', done: false },
+            { id: '2', text: 'Rà soát trữ lượng còn lại & hướng dẫn gia hạn / đóng cửa mỏ', done: false },
+          ] as unknown as Prisma.InputJsonValue,
         },
         select: { id: true, code: true, title: true, ownerId: true, mineId: true },
       });
 
       await tx.taskLog.create({
         data: {
-          taskId: task.id,
+          taskId: t.id,
           actorId: actor.id,
           logType: 'ASSIGN',
-          content: `Tạo nhanh nhiệm vụ rà soát mỏ sắp hết hạn giấy phép (${mine.name}).`,
+          content: `Tạo nhanh nhiệm vụ rà soát từ CSDL Mỏ khoáng sản (${mine.mineGroup} – ${mine.mineralType}, GP: ${mine.licenseNo ?? '—'}, Xã: ${mine.commune}, Huyện cũ: ${mine.oldDistrict ?? '—'}, Hạn KT: ${mine.expiryDate ? toVietnamDateKey(mine.expiryDate) : '—'}).`,
         },
       });
-
-      return task;
+      return t;
     });
 
-    return created;
+    return task;
   }
 
-  async exportExcel(actor: AuthenticatedUser): Promise<Buffer> {
-    const { items } = await this.list(actor);
+  async exportExcel(actor: AuthenticatedUser, filters: MineFilterParams = {}): Promise<Buffer> {
+    const res = await this.list(actor, filters);
     const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet('CSDL Mỏ khoáng sản', {
-      views: [{ state: 'frozen', ySplit: 2 }],
+    wb.creator = 'Phòng Địa chất và Khoáng sản - Sở Công Thương Thanh Hóa';
+
+    const ws = wb.addWorksheet('CSDL Mỏ khoáng sản');
+    ws.columns = [
+      { header: 'STT', key: 'stt', width: 6 },
+      { header: 'Nhóm phụ lục', key: 'mineGroup', width: 18 },
+      { header: 'Giấy phép / Giấy xác nhận & Ngày', key: 'licenseNo', width: 34 },
+      { header: 'Loại khoáng sản', key: 'mineralType', width: 24 },
+      { header: 'Tên đơn vị', key: 'companyName', width: 36 },
+      { header: 'Địa chỉ mỏ / Dự án', key: 'name', width: 34 },
+      { header: 'Địa bàn (Theo xã mới)', key: 'commune', width: 20 },
+      { header: 'Huyện, thị xã cũ', key: 'oldDistrict', width: 20 },
+      { header: 'Diện tích (m2)', key: 'areaM2', width: 15 },
+      { header: 'Trữ lượng khai thác', key: 'reserveTotal', width: 20 },
+      { header: 'Công suất (m3/năm)', key: 'capacityYear', width: 18 },
+      { header: 'Công suất dự kiến 2027', key: 'capacity2027', width: 20 },
+      { header: 'Thời hạn GP', key: 'licenseDuration', width: 18 },
+      { header: 'Thời hạn khai thác đến', key: 'expiryDate', width: 16 },
+      { header: 'Tình trạng hoạt động', key: 'status', width: 28 },
+      { header: 'Hình thức / Cơ chế', key: 'grantMethod', width: 18 },
+      { header: 'Ghi chú', key: 'notes', width: 26 },
+    ];
+
+    ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    ws.getRow(1).fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF1E3A8A' },
+    };
+
+    res.items.forEach((m, idx) => {
+      ws.addRow({
+        stt: idx + 1,
+        mineGroup: m.mineGroup,
+        licenseNo: m.licenseNo ?? '',
+        mineralType: m.mineralType,
+        companyName: m.companyName ?? '',
+        name: m.name,
+        commune: m.commune,
+        oldDistrict: m.oldDistrict ?? '',
+        areaM2: m.areaM2 ?? (m.areaHa ? Math.round(m.areaHa * 10000) : ''),
+        reserveTotal: m.reserveTotal ?? '',
+        capacityYear: m.capacityYear ?? '',
+        capacity2027: m.capacity2027 ?? '',
+        licenseDuration: m.licenseDuration ?? '',
+        expiryDate: m.expiryDate
+          ? toVietnamDateKey(m.expiryDate)
+          : m.expiryDateText ?? '',
+        status: m.statusDetail || STATUS_LABEL_MAP.get(m.status) || m.status,
+        grantMethod: m.grantMethod ?? '',
+        notes: m.notes ?? '',
+      });
     });
 
-    ws.mergeCells('A1:K1');
-    ws.getCell('A1').value = `CƠ SỞ DỮ LIỆU MỎ KHOÁNG SẢN PHÒNG ĐCKS (Xuất ngày ${toVietnamDateKey(new Date())})`;
-    ws.getCell('A1').font = { name: 'Be Vietnam Pro', size: 12, bold: true };
+    // Summary total row
+    const totalRow = ws.addRow({
+      stt: '',
+      mineGroup: `TỔNG CỘNG: ${res.summary.total} mỏ`,
+      licenseNo: '',
+      mineralType: '',
+      companyName: '',
+      name: '',
+      commune: '',
+      oldDistrict: '',
+      areaM2: res.summary.totalAreaM2,
+      reserveTotal: formatVnNumber(res.summary.totalReserveM3) ?? '',
+      capacityYear: formatVnNumber(res.summary.totalCapacityYear) ?? '',
+      capacity2027: formatVnNumber(res.summary.totalCapacity2027) ?? '',
+      licenseDuration: '',
+      expiryDate: '',
+      status: '',
+      grantMethod: '',
+      notes: '',
+    });
+    totalRow.font = { bold: true };
 
-    const headers = [
-      'Tên mỏ',
-      'Loại khoáng sản',
-      'Xã/Phường, Địa bàn',
-      'Diện tích (ha)',
-      'Doanh nghiệp',
-      'Số Giấy phép',
-      'Hết hạn GP',
-      'Trữ lượng còn lại',
-      'Công suất/năm',
-      'Trạng thái',
-      'Cán bộ theo dõi',
-    ];
-    const hRow = ws.addRow(headers);
-    hRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-    hRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E40AF' } };
-    ws.columns = [
-      { width: 32 },
-      { width: 22 },
-      { width: 28 },
-      { width: 13 },
-      { width: 28 },
-      { width: 16 },
-      { width: 14 },
-      { width: 18 },
-      { width: 18 },
-      { width: 18 },
-      { width: 22 },
-    ];
-
-    for (const m of items) {
-      const row = ws.addRow([
-        m.name,
-        m.mineralType,
-        m.commune,
-        m.areaHa ?? '',
-        m.companyName ?? '',
-        m.licenseNo ?? '',
-        m.expiryDate ? toVietnamDateKey(m.expiryDate) : '',
-        m.reserveRemaining ?? '',
-        m.capacityYear ?? '',
-        m.status,
-        m.owner?.fullName ?? '',
-      ]);
-      if (m.isExpired || m.isExpiringSoon) {
-        row.eachCell((cell) => {
-          cell.fill = {
-            type: 'pattern',
-            pattern: 'solid',
-            fgColor: { argb: m.isExpired ? 'FFFEF2F2' : 'FFFFFBEB' },
-          };
-        });
-      }
-    }
-
-    const buf = await wb.xlsx.writeBuffer();
-    return Buffer.from(buf);
+    const arrayBuffer = await wb.xlsx.writeBuffer();
+    return Buffer.from(arrayBuffer);
   }
 
   private async notifyTpOfMineChange(
@@ -552,20 +1242,20 @@ export class MinesService {
     mineName: string,
     verb: string,
   ) {
-    if (actor.systemRole === 'TP') return;
+    if (actor.systemRole === 'TP' || actor.systemRole === 'ADMIN') return;
     const tps = await this.prisma.user.findMany({
       where: { systemRole: 'TP', isActive: true },
       select: { id: true },
     });
-    for (const tp of tps) {
-      await this.prisma.notification.create({
-        data: {
-          userId: tp.id,
-          title: `${actor.fullName} vừa ${verb} CSDL mỏ (Điều 14.2)`,
-          body: `Hồ sơ mỏ: ${mineName}`,
-          link: '/mines',
-        },
-      });
-    }
+    if (tps.length === 0) return;
+
+    await this.prisma.notification.createMany({
+      data: tps.map((tp) => ({
+        userId: tp.id,
+        title: `CSDL Mỏ khoáng sản vừa được ${verb}`,
+        body: `${actor.fullName} đã ${verb} hồ sơ "${mineName}". Trưởng phòng có thể xem lịch sử thay đổi hoặc Hoàn tác.`,
+        link: '/mines',
+      })),
+    });
   }
 }

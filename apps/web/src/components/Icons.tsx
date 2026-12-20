@@ -268,3 +268,17 @@ export const IconLock = ({ size, className }: IconProps) => (
     <path d="M7 11V7a5 5 0 0 1 10 0v4" />
   </svg>
 );
+
+export const IconFilter = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+  </svg>
+);
+
+export const IconTag = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+    <line x1="7" y1="7" x2="7.01" y2="7" />
+  </svg>
+);
+
