@@ -75,9 +75,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
     );
     setStoredToken(res.accessToken);
-    setUser(res.user);
-    if (res.user.themePref === 'dark' || res.user.themePref === 'light') {
-      applyThemeLocally(res.user.themePref);
+    const localTheme =
+      typeof window !== 'undefined' ? window.localStorage.getItem('qlcv_theme') : null;
+    if (localTheme === 'dark' || localTheme === 'light') {
+      applyThemeLocally(localTheme);
+      setUser({ ...res.user, themePref: localTheme });
+      if (res.user.themePref !== localTheme) {
+        apiFetch('/auth/preferences', {
+          method: 'PATCH',
+          body: JSON.stringify({ themePref: localTheme }),
+        }).catch(() => {});
+      }
+    } else {
+      setUser(res.user);
+      if (res.user.themePref === 'dark' || res.user.themePref === 'light') {
+        applyThemeLocally(res.user.themePref);
+      }
     }
     router.push('/');
   };
